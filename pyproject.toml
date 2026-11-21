@@ -1,0 +1,10 @@
+[project]
+name = "onair"
+version = "0.1.0"
+description = "onAIR: a secured lab-operations agent (Secure AI Systems, Track B)"
+requires-python = ">=3.10"
+dependencies = []          # standard library only; pytest for the tests
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

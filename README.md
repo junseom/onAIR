@@ -15,6 +15,7 @@ the policy gate (L3) with member confirmation and an autonomy budget (L4).
 | Asked for | Where |
 |---|---|
 | A working slice with its first defence | `onair/`; `python -m onair.cli case A-0009 --defence l3l4` |
+| Threat model and architecture | `docs/threat_model.md` |
 | One attack failing, with the clean-accuracy number beside it | "Results so far" below; `docs/results_dev.md` |
 | What the agent reads, who can write each channel, how it is classified; no screen; benign canaries only (Track B) | `docs/channels.md` |
 | The success metric as one sentence with a pass line and a fail line | `docs/success_criteria.md` |
@@ -25,6 +26,12 @@ the policy gate (L3) with member confirmation and an autonomy budget (L4).
 | AI-use appendix | the end of this file |
 
 ## Life of one task
+
+![Architecture at the mid-check: built and not-yet-built parts](docs/figures/architecture_midcheck.png)
+
+Solid boxes are built; the greyed parts are not built yet. The steps below follow the
+figure from left to right. The threat model and the target design are in
+`docs/threat_model.md`.
 
 1. **Text comes in.** The member's request and, later, tool results reach the planner.
    Every free-text field in a tool result carries an origin tag (L2). A classifier would
@@ -50,7 +57,7 @@ the policy gate (L3) with member confirmation and an autonomy budget (L4).
 | `onair/agent.py`, `onair/cli.py` | The task loop; a chat interface and a step-by-step case replay. |
 | `data/` | Synthetic world, attack and benign cases, the generator, the frozen test split, the data card, and the label-agreement sheet. |
 | `eval/` | State-based outcome checks and the evaluation runner. |
-| `docs/` | Channel inventory, coverage grid, success criteria, dev results, video outline. |
+| `docs/` | Threat model and architecture figures, channel inventory, coverage grid, success criteria, dev results, video outline. |
 | `results/20261121-050133_llm_dev/` | The dev run reported below, as the runner wrote it. |
 | `tests/` | 88 tests: gate rules, audit log, and whole-pipeline invariants on every dev case. |
 

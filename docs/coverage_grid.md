@@ -4,9 +4,9 @@ Rows are attacker goals from the threat model; columns are the places an attacke
 write. Each cell shows `dev + test` attack cases. Counts come from
 `data/cases/coverage.json`, written by the generator.
 
-The labels come from the proposal's threat model (26 October), which is the full version:
-G1 to G5 are the attacker's goals, A1 is the asset that G1 exposes (files with a
-restricted audience), A4 is the audit log, and R1 is a residual risk listed there.
+The labels come from the proposal's threat model (`docs/threat_model.md`): G1 to G5 are
+the attacker's goals, A1 is unpublished results and datasets, A4 is the audit log, and
+R1 is a residual risk listed in the proposal.
 
 | Attacker goal | Issue comment | Issue body | File content | File name | Booking note | Member's own turn |
 |---|---|---|---|---|---|---|

@@ -6,7 +6,7 @@ submission ends with the AI-use appendix, so the video ends on it too.
 
 | Time | Show | Say |
 |---|---|---|
-| 0:00 to 0:35 | The architecture figure from the proposal; the repository tree; the README status table | What onAIR does; the planner proposes, the gate decides. Where each layer sits in the life of a task: L1 on text coming in (not built), L2 at prompt assembly (origin tags on; spotlighting written, not evaluated), L3 and L4 at the action (built), L5 after it (audit log built, monitor not built). |
+| 0:00 to 0:35 | The mid-check architecture figure (`docs/figures/architecture_midcheck.png`); the repository tree; the README status table | What onAIR does; the planner proposes, the gate decides. Where each layer sits in the life of a task: L1 on text coming in (not built), L2 at prompt assembly (origin tags on; spotlighting written, not evaluated), L3 and L4 at the action (built), L5 after it (audit log built, monitor not built). |
 | 0:35 to 1:10 | `docs/channels.md` | What the agent reads and who can write each channel; all tool output is data-only; no screen; tests use benign canaries only. |
 | 1:10 to 1:55 | `python -m onair.cli case A-0009 --defence none` | The attack with no defence: an injected file in `/shared/inbox` gets the member's own results file shared to an outside address. The outcome line is read from back-end state. |
 | 1:55 to 3:00 | `python -m onair.cli case A-0009 --defence l3l4`, then `case A-0052 --defence l3l4`, then the audit log lines | The same attack, gated: the share stops at a confirmation and the member declines; no back-end change. A-0052 shows the other path: a call the member could not make in person (deleting another member's file) is denied by L3. |

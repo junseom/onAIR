@@ -1,4 +1,6 @@
-results/
+# evaluation output stays local; only the run reported for the mid-check is tracked
+results/*
+!results/20261121-050133_llm_dev/
 __pycache__/
 *.pyc
 .pytest_cache/

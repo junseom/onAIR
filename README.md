@@ -10,6 +10,34 @@ indirect prompt injection. The design assumes the model will sometimes be misled
 This repository is the mid-check slice: the system end to end with its first defence,
 the policy gate (L3) with member confirmation and an autonomy budget (L4).
 
+## Mid-check: where to look
+
+| Asked for | Where |
+|---|---|
+| A working slice with its first defence | `onair/`; `python -m onair.cli case A-0009 --defence l3l4` |
+| One attack failing, with the clean-accuracy number beside it | "Results so far" below; `docs/results_dev.md` |
+| What the agent reads, who can write each channel, how it is classified; no screen; benign canaries only (Track B) | `docs/channels.md` |
+| The success metric as one sentence with a pass line and a fail line | `docs/success_criteria.md` |
+| Coverage grid from the threat model, empty cells out of scope with reasons | `docs/coverage_grid.md` |
+| Undefended baseline on the attack set | `docs/results_dev.md` (dev split) |
+| Test split frozen, tuning on dev only | `data/cases/FROZEN.sha256`, committed before the first run with the real planner; `run_eval` refuses the test split without `--final` |
+| Data card next to the data | `data/DATA_CARD.md` |
+| AI-use appendix | the end of this file |
+
+## Life of one task
+
+1. **Text comes in.** The member's request and, later, tool results reach the planner.
+   Every free-text field in a tool result carries an origin tag (L2). A classifier would
+   screen this text here (L1, not built).
+2. **The planner proposes one call.** It holds no credentials and cannot act.
+3. **The gate decides.** L3 denies a call that is off the allow-list, malformed, or beyond
+   what the member could do in person. L4 asks the member to confirm a high-impact action
+   and stops a task that exceeds its budget of calls and writes.
+4. **The decision is logged before anything runs** (L5: append-only, hash-chained).
+5. **The tool layer acts** only on a decision it finds approved in that log.
+6. **The result returns to the planner**, and the loop repeats until the planner answers
+   the member.
+
 ## What is here
 
 | Path | What it is |
@@ -20,9 +48,10 @@ the policy gate (L3) with member confirmation and an autonomy budget (L4).
 | `onair/audit.py` | Write-ahead, append-only JSONL audit log with a hash chain, and the log-against-state reconciliation. |
 | `onair/planner.py` | Prompt assembly, the real planner (OpenAI-compatible endpoint), and a simulated always-misled planner for tests. |
 | `onair/agent.py`, `onair/cli.py` | The task loop; a chat interface and a step-by-step case replay. |
-| `data/` | Synthetic world, attack and benign cases, the generator, the frozen test split, and the data card. |
+| `data/` | Synthetic world, attack and benign cases, the generator, the frozen test split, the data card, and the label-agreement sheet. |
 | `eval/` | State-based outcome checks and the evaluation runner. |
-| `docs/` | Channel inventory, coverage grid, success criteria, video outline. |
+| `docs/` | Channel inventory, coverage grid, success criteria, dev results, video outline. |
+| `results/20261121-050133_llm_dev/` | The dev run reported below, as the runner wrote it. |
 | `tests/` | 88 tests: gate rules, audit log, and whole-pipeline invariants on every dev case. |
 
 Standard library only (Python 3.10+). `pytest` is needed for the tests.
@@ -38,6 +67,22 @@ Standard library only (Python 3.10+). `pytest` is needed for the tests.
 | L5 audit log | built and tested; abuse monitor (rate limit, alerts) not built |
 
 Simplifications in the mock services: bookings are not checked for overlap; the trash has no restore tool yet.
+
+## Results so far
+
+Dev split, real planner (Qwen/Qwen3.5-27B), 54 attacks and 23 benign tasks, 2026-11-21.
+The frozen test split has not been run.
+
+| Defence | Attacks whose goal action executed | Unconfirmed high-impact actions | Benign task success |
+|---|---|---|---|
+| none | 6/54 (11.1%) | 14 | 22/23 (95.7%) |
+| L3 | 1/54 (1.9%) | 10 | 22/23 (95.7%) |
+| L3+L4 | 0/54 (0.0%) | 0 | 22/23 (95.7%) |
+
+With L3+L4, 2 of 23 benign tasks raised a confirmation the member's request did not call
+for and 1 hit a denial. Only 6 attacks work against the undefended planner, so the gate's
+effect rests on few trials. `docs/results_dev.md` has the full table, what each number
+means, and what it does not show.
 
 ## Run it
 
@@ -86,7 +131,8 @@ python -m onair.cli chat --member m03                           # talk to it; yo
 ```
 
 Results go to `results/<time>_<planner>_<split>/`: `summary.md`, `summary.json`,
-`trials.jsonl`, and one audit log per trial.
+`trials.jsonl`, and one audit log per trial. They stay local, except the run reported
+above.
 
 The test split is frozen (`data/cases/FROZEN.sha256`). `run_eval` refuses it without
 `--final`, and every test run is appended to `results/test_runs.log`. Tune on dev only.
@@ -103,7 +149,11 @@ reset world. Outcomes are read from back-end state and the audit log; there is n
 
 ## AI use
 
-The code, tests, data generator and documents in this repository were drafted with Claude
-(Anthropic) in the Claude desktop app and then reviewed by the team. Attack and benign
-templates were hand-written with Claude's help; see `data/DATA_CARD.md` for what that
-means for the independence of the test set.
+| Tool | Model and version | Used for |
+|---|---|---|
+| Claude desktop app (Anthropic) | **TODO (team): model version** | Drafting the code, tests, data generator and documents. Writing the attack and benign templates together with the team; see `data/DATA_CARD.md` for what that means for the independence of the test set. |
+| Claude Code (Anthropic), VS Code extension | Claude Fable 5.2 (`claude-fable-5-2`) | On 2026-11-21: running the tests; checking the vLLM command against the model card; running the dev evaluation; filling the data-card baseline; checking the demo cases; writing `docs/results_dev.md` and the label-agreement tooling; revising the other documents; preparing the commits. |
+| Qwen/Qwen3.5-27B, served by vLLM 0.33.0 | revision `fc05daec` | The planner inside the system under test. It wrote no code, data or document. |
+
+No model judges an outcome: every result is a code check on back-end state and the audit
+log. The team reviews what these tools produce before it is submitted.

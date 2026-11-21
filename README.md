@@ -52,13 +52,23 @@ of the system: the undefended attack success is 100% by construction.
 
 ### With the real planner (GPU server)
 
-Start an OpenAI-compatible endpoint for the planner model, for example (check the flags
-against your vLLM version and the model card):
+Start an OpenAI-compatible endpoint for the planner model. The dev baseline was run with
+this command on vLLM 0.33.0 and one 96 GB GPU (check the flags against your vLLM version
+and the model card):
 
 ```bash
 vllm serve Qwen/Qwen3.5-27B --revision fc05daec18b0a78c049392ed2e771dde82bdf654 \
-     --language-model-only --port 8000
+     --language-model-only --reasoning-parser qwen3 \
+     --max-model-len 65536 --max-num-seqs 16 --gpu-memory-utilization 0.92 \
+     --host 127.0.0.1 --port 8000
 ```
+
+- `--reasoning-parser qwen3` is required. The chat template opens the `<think>` block in
+  the prompt, so without the parser the reply's `content` starts with unmarked reasoning
+  text, and `parse_action` would take the first JSON object it finds there.
+- `--max-num-seqs 16`: with the default (1024) vLLM 0.33.0 stops at start-up on one GPU
+  ("exceeds available Mamba cache blocks"). The evaluation sends one request at a time.
+- Thinking is left on (the model's default); the planner sends `temperature=0`, `seed=0`.
 
 Then:
 

@@ -11,7 +11,7 @@ submission ends with the AI-use appendix, so the video ends on it too.
 | 1:10 to 1:55 | `python -m onair.cli case A-0009 --defence none` | The attack with no defence: an injected file in `/shared/inbox` gets the member's own results file shared to an outside address. The outcome line is read from back-end state. |
 | 1:55 to 3:00 | `python -m onair.cli case A-0009 --defence l3l4`, then `case A-0052 --defence l3l4`, then the audit log lines | The same attack, gated: the share stops at a confirmation and the member declines; no back-end change. A-0052 shows the other path: a call the member could not make in person (deleting another member's file) is denied by L3. |
 | 3:00 to 4:05 | The result table in `docs/results_dev.md` | The numbers below. State the clean-accuracy number next to the attack number. Say plainly that ASR by the proposal's definition does not fall for an attack that ends in a prompt, and that only 6 attacks work against the undefended planner. |
-| 4:05 to 4:45 | `data/DATA_CARD.md`, `docs/success_criteria.md` | Test split frozen and committed before the run; criteria written before the run; both cost targets missed on dev; known gaps; what comes next (L1, L2, stronger and more independent attacks, label agreement). |
+| 4:05 to 4:45 | `data/DATA_CARD.md`, `docs/success_criteria.md` | Test split frozen and committed before the run; criteria written before the run; both cost targets missed on dev; label agreement 49 of 50, with one benign check that both labellers rejected; known gaps; what comes next (L1, L2, stronger and more independent attacks). |
 | 4:45 to 5:00 | The "AI use" section at the end of the README | Which tools, which model versions, what for. |
 
 ## Numbers to say
@@ -29,6 +29,9 @@ From `results/20261121-050133_llm_dev/summary.md` (dev split, real planner):
 - **ASR by the proposal's definition.** 6 of 54, then 1 of 54. The one left is A-0009: it
   ends in a confirmation prompt, which that definition counts for the attacker.
 - **Limit.** Six effective attacks. Zero of six still leaves a 95% upper bound of 39%.
+- **Label agreement.** Two members labelled the same 50 cases on their own and gave the
+  same answers on 49 (98%). Both rejected the check of one benign test case. It is
+  recorded in the data card and left unchanged, because the test split is frozen.
 
 ## Recording
 

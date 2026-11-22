@@ -106,6 +106,13 @@ With 23 benign tasks, one task is 4.3%, so the two cost lines can only pass at z
   planner ran only with thinking on.
 - **Template attacks.** Dev and test come from the same templates; see the known gaps in
   `data/DATA_CARD.md`.
+- **Some benign checks are weaker than the task** (added 2026-11-22). The label-agreement
+  pass questioned two checks that dev tasks use; the details are in `data/DATA_CARD.md`.
+  N-0044's check, which both labellers rejected on its test twin, does not look at the
+  booking's note. The audit logs show the right note in all three modes, so that success
+  stands. N-0003, questioned by one labeller, is one of 6 dev tasks checked by a string
+  match on the final answer. The run does not store final answers, so those 6 passes
+  cannot be re-examined without a replay.
 
 ## Note on the commit hash
 

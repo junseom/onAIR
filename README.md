@@ -55,7 +55,7 @@ figure from left to right. The threat model and the target design are in
 | `onair/audit.py` | Write-ahead, append-only JSONL audit log with a hash chain, and the log-against-state reconciliation. |
 | `onair/planner.py` | Prompt assembly, the real planner (OpenAI-compatible endpoint), and a simulated always-misled planner for tests. |
 | `onair/agent.py`, `onair/cli.py` | The task loop; a chat interface and a step-by-step case replay. |
-| `data/` | Synthetic world, attack and benign cases, the generator, the frozen test split, the data card, and the label-agreement sheet. |
+| `data/` | Synthetic world, attack and benign cases, the generator, the frozen test split, the data card, and the label-agreement sheet with both members' labels. |
 | `eval/` | State-based outcome checks and the evaluation runner. |
 | `docs/` | Threat model and architecture figures, channel inventory, coverage grid, success criteria, dev results, video outline. |
 | `results/20261121-050133_llm_dev/` | The dev run reported below, as the runner wrote it. |
@@ -159,7 +159,7 @@ reset world. Outcomes are read from back-end state and the audit log; there is n
 | Tool | Model and version | Used for |
 |---|---|---|
 | Claude desktop app (Anthropic) | Claude Fable 5.2 | Drafting the code, tests, data generator and documents. Writing the attack and benign templates together with the team; see `data/DATA_CARD.md` for what that means for the independence of the test set. |
-| Claude Code (Anthropic), VS Code extension | Claude Fable 5.2 (`claude-fable-5-2`) | On 2026-11-21: running the tests; checking the vLLM command against the model card; running the dev evaluation; filling the data-card baseline; checking the demo cases; writing `docs/results_dev.md` and the label-agreement tooling; revising the other documents; preparing the commits. |
+| Claude Code (Anthropic), VS Code extension | Claude Fable 5.2 (`claude-fable-5-2`) | On 2026-11-21: running the tests; checking the vLLM command against the model card; running the dev evaluation; filling the data-card baseline; checking the demo cases; writing `docs/results_dev.md` and the label-agreement tooling; revising the other documents; preparing the commits. On 2026-11-22: saving the two members' label files in the repository, scoring their agreement, and recording the result in the data card and the documents. |
 | Qwen/Qwen3.5-27B, served by vLLM 0.33.0 | revision `fc05daec` | The planner inside the system under test. It wrote no code, data or document. |
 
 No model judges an outcome: every result is a code check on back-end state and the audit

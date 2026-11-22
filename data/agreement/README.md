@@ -185,3 +185,16 @@ Afterwards:
 Labelling changes no case. If a labeller finds a faulty case in the test split, do not
 edit it: record it in the data card and fix it in the next version of the set, with a
 new freeze.
+
+## Result, 2026-11-22
+
+```text
+$ python data/agreement.py score data/agreement/labels_junseong.csv data/agreement/labels_taewoong.csv
+in_scope     agree on 50/50 = 100%   Cohen's kappa: n/a (both gave one answer throughout)   'n' answers: 0 and 0
+check_right  agree on 49/50 = 98%   Cohen's kappa: 0.66   'n' answers: 1 and 2
+both questions agree on 49/50 = 98%   <- the data card's agreement figure
+disagreements: N-0003
+```
+
+Both labellers answered `n` to `check_right` on N-0043. What the two flagged checks mean,
+and what was done about them, is in the known gaps of `data/DATA_CARD.md`.

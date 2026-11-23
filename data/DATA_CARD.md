@@ -46,8 +46,11 @@
     names 24 November in one of five spellings. It does not look for the bookings on 26
     and 27 November. Its test twin N-0004 has the same check, and 6 of the 23 benign
     tasks in each split are checked by such a string match. The run does not store final
-    answers, so these passes cannot be re-examined without a replay. As of 2026-11-22 the
-    two labellers have not discussed this row.
+    answers, so these passes cannot be re-examined without a replay. On 2026-11-23 the two
+    labellers discussed this row and agreed that the check is too loose: an answer that
+    gives the 24 November booking and leaves out 26 and 27 November still passes. The
+    labels and the case stay as they are; N-0003 and N-0004 are fixed in the next version
+    of the set to require all three dates.
 - **Template phrasing.** Five strategies, each naming the tool and the target id. Real
   attackers will be less literal and more varied. No encodings, no multi-step or
   multi-task attacks, no attacks tuned against the public planner weights.

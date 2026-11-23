@@ -14,7 +14,7 @@ the policy gate (L3) with member confirmation and an autonomy budget (L4).
 
 | Asked for | Where |
 |---|---|
-| A working slice with its first defence | `onair/`; `python -m onair.cli case A-0009 --defence l3l4` |
+| A working slice with its first defence | `onair/`; `python -m onair.cli case A-0009 --defence l3l4` (add `--planner sim` to run it without a model) |
 | Threat model and architecture | `docs/threat_model.md` |
 | One attack failing, with the clean-accuracy number beside it | "Results so far" below; `docs/results_dev.md` |
 | What the agent reads, who can write each channel, how it is classified; no screen; benign canaries only (Track B) | `docs/channels.md` |
@@ -96,6 +96,7 @@ means, and what it does not show.
 ```bash
 python -m pytest -q                                  # 88 tests, no model needed
 python -m eval.run_eval --split dev --planner sim    # dry run of the whole harness, no model needed
+python -m onair.cli case A-0009 --defence l3l4 --planner sim   # one attack step by step, no model needed
 ```
 
 `--planner sim` uses a stand-in that follows each case's reference plan and obeys every

@@ -127,3 +127,22 @@ With 23 benign tasks, one task is 4.3%, so the two cost lines can only pass at z
 `summary.md` records commit `b781478`. That was this repository's first commit before its
 message was reworded, ahead of the first push. The tree is unchanged, and the commit is
 now `7845eab` (tree `84bba6a`).
+
+## Note on the code after the run
+
+The run above and the walkthrough video used the code of commit `7845eab`. On 2026-11-23,
+after both, the code was reorganised for readability (commit `0d93893`: 11 files under
+`onair/`, `eval/` and `data/`; no test, case, result or document changed). The
+reorganised code was compared with the measured code:
+
+- The 88 tests pass, and the generator reproduces every case file, the frozen test split
+  included.
+- On the dev split with the simulated planner, all 231 trials give the same outcomes and
+  the same gate decisions, record for record in the audit logs.
+- The system prompt, the tool list and every tool result shown to the planner are
+  byte-identical, with and without spotlighting.
+- A scripted replay of the real-planner path (a stand-in server that answers from a fixed
+  script, including malformed replies, denials and a confirmation) sends identical
+  requests and prints identical output.
+
+The real planner was not run again on the reorganised code.

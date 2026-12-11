@@ -108,7 +108,7 @@ plain list of MD5 sums of five other files of the snapshot (`config.json`,
 ```bash
 python -m onair.intake record --model meta-llama/Llama-Prompt-Guard-2-86M \
     --revision a8ded8e697ce7c355e395a0df51f94adb4a2fd27 --role classifier
-python -m onair.intake verify --role classifier     # PASS, 15 checks
+python -m onair.intake verify --role classifier     # PASS, 14 checks (15 with --expect)
 ```
 
 Three comparisons were made by hand, as for the planner, and none is independent of the

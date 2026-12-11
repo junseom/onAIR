@@ -195,6 +195,9 @@ digests cannot be checked afterwards.
 
 ## 5. Cost and availability
 
+The limits below hold within one running front end. Its login lockout and the monitor's
+windows are kept in memory, so a restart resets them; only the operator restarts it.
+
 A request that makes the planner loop is allowed by the rules of engagement. One task is
 bounded by its budget (20 proposed calls, 5 refused calls, 6 writes, 30,000 planner
 tokens), and one member by the monitor's window. What remains possible: a member who

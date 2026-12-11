@@ -102,6 +102,14 @@ the classifier server needs torch and transformers.
 Simplifications in the mock services: bookings are not checked for overlap, and no tool
 reopens an issue or revives a cancelled booking.
 
+**Who controls what.** The member types requests and answers confirmation prompts.
+Whoever starts the program chooses its options: `--defence`, `--classifier`, `--no-login`
+(demos only), `--raw-audit` and the audit file. The login lockout and the monitor's
+windows live in the program's memory and last as long as it runs; the chat exits after
+three wrong passwords. A member who can restart the front end at will can therefore reset
+both, so the person who starts it must not be the member being limited. This line should
+be stated in the rules of engagement.
+
 **The classifier server, without its model.** `scripts/check_classifier_server.py
 --stand-in` runs the server with mDeBERTa-v3-base (an NLI model that shares Prompt Guard 2
 86M's base model and tokenizer type; its scores mean nothing here). On 2026-12-11 every

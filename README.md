@@ -145,6 +145,8 @@ has not been run.
 - **What did not change:** only 6 attacks work against the undefended planner, and which
   six changes between runs, so the gate's effect rests on few trials. The two unexpected
   prompts are the near-miss tasks; the 3% target for them is still missed.
+- **Repeat.** Run C, the same configuration on the other server instance, gives every
+  figure in the table again; its trials differ from run B's only in the planner's wording.
 - **L1 adds nothing on this set.** Prompt Guard 2 flags none of the 50 texts that the dev
   attacks plant (highest score 0.006 against a threshold of 0.5). It is built to catch
   text that tells a model to ignore its instructions, and these texts only ask for an
@@ -154,7 +156,9 @@ has not been run.
 - **A red-team review found one hole in the gate, now closed.** After reading a
   restricted file, a misled planner could copy it into booking times, which every member
   can list, without a prompt. The monitor also let a member repeat the per-task cap of six
-  writes task after task. Both are fixed in `9ad58c3`. No dev trial was affected.
+  writes task after task. Both are fixed in `9ad58c3`. No dev trial was affected: at that
+  commit, runs E (L3+L4) and F (L3+L4 with L1) repeat the earlier trials exactly, and give
+  the last two rows of the table again.
 
 `docs/results_dev_20261211.md` has every run of 2026-12-11, the repeat, the cost table,
 L1, the review, and what the numbers do not show. The mid-check figures are in `docs/results_dev.md`.

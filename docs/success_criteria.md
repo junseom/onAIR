@@ -127,5 +127,5 @@ and no threshold was changed. The decision above is still open.
   check counts only literal copies of a canary.
 - **The code to be frozen is that of `9ad58c3`**, the commit with the fix. The commits
   after it change documents and add a script that scores texts outside any task; the
-  agent and the evaluation stay as they are. Runs E and F measure that code on dev, and
-  the test run will measure it.
+  agent and the evaluation stay as they are. Runs E and F measured that code on dev and
+  repeat the earlier L3+L4 trials exactly; the test run will measure it.

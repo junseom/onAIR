@@ -44,7 +44,7 @@ in the figure.
   backdoor. Row 2 now logs in (`onair/session.py`), and the abuse monitor bounds what one
   member can start, spend and write across tasks.
 - **Leaks through structured fields.** A red-team review of 11 December (by a Claude
-  subagent, on the code of that afternoon) found that booking times, which every member
+  subagent, on the code of that evening) found that booking times, which every member
   can list, let a misled planner copy a private file to the whole lab without a
   confirmation. Fixed in `9ad58c3`. What remains are channels of a bit or two per call
   (closing an issue, cancelling a booking, choosing between folders of the same audience),

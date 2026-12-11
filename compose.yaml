@@ -103,7 +103,7 @@ services:
   # and the audit log, so it is the service that gets the tightest settings.
   agent:
     build: .
-    image: onair-agent:0.1.0
+    image: onair-agent:1.0.0
     command: ["chat", "--member", "m03", "--classifier", "--audit", "/audit/audit-session.jsonl"]
     environment:
       ONAIR_BASE_URL: http://planner:8000/v1

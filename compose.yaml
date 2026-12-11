@@ -1,0 +1,140 @@
+# onAIR in containers: the agent and the two model services it may talk to (trust boundary
+# TB3 in docs/figures/architecture_proposal.png).
+#
+# NOT BUILT OR RUN YET. The development server has no container runtime, so this file was
+# written and read, never executed. docs/container.md says what each line is for and what
+# to check first when it is tried.
+#
+# Before starting anything, check the model files on the host (docs/supply_chain.md):
+#   python -m onair.intake verify
+#
+# Host settings (environment or a .env file beside this one):
+#   ONAIR_HF_CACHE             Hugging Face cache that holds both models (default /workspace/data/hf_cache)
+#   ONAIR_GPU                  host GPU index for the planner (default 1)
+#   ONAIR_VLLM_IMAGE           image for both model services (default vllm/vllm-openai:v0.33.0)
+#   ONAIR_CLASSIFIER_REVISION  classifier revision; must be the one recorded in mlbom.json
+#   ONAIR_AUDIT_KEY            optional key for the masked fields of the audit log
+name: onair
+
+services:
+  # The planner: vLLM serving Qwen3.5-27B, with the flags of scripts/serve_planner.sh.
+  # The one difference is --host: inside a container the server has to listen on the
+  # container's own address for the agent to reach it. No port is published to the host.
+  planner:
+    image: ${ONAIR_VLLM_IMAGE:-vllm/vllm-openai:v0.33.0}
+    entrypoint: ["vllm", "serve"]
+    command:
+      - Qwen/Qwen3.5-27B
+      - --revision
+      - fc05daec18b0a78c049392ed2e771dde82bdf654
+      - --served-model-name
+      - Qwen/Qwen3.5-27B
+      - --language-model-only
+      - --reasoning-parser
+      - qwen3
+      - --max-model-len
+      - "65536"
+      - --max-num-seqs
+      - "16"
+      - --gpu-memory-utilization
+      - "0.92"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    environment:
+      HF_HOME: /hf
+      HF_HUB_OFFLINE: "1"          # the weights are in the cache; never ask the hub
+      VLLM_NO_USAGE_STATS: "1"     # no usage report (the network would drop it anyway)
+      DO_NOT_TRACK: "1"
+    volumes:
+      # Only hub/ is mounted, read-only. The cache root also holds the hub access token.
+      - ${ONAIR_HF_CACHE:-/workspace/data/hf_cache}/hub:/hf/hub:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${ONAIR_GPU:-1}"]
+              capabilities: [gpu]
+    shm_size: 8gb
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [models]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 15m            # loading 56 GB of weights takes minutes
+
+  # The injection classifier (L1): Prompt Guard 2 behind onair/classifier_server.py, on CPU.
+  # It needs torch and transformers, which the vLLM image already has, so it runs in that
+  # image with only the onair/ package mounted, read-only.
+  classifier:
+    image: ${ONAIR_VLLM_IMAGE:-vllm/vllm-openai:v0.33.0}
+    working_dir: /app
+    entrypoint: ["python3", "-m", "onair.classifier_server"]
+    command:
+      - --revision
+      - ${ONAIR_CLASSIFIER_REVISION:-a8ded8e697ce7c355e395a0df51f94adb4a2fd27}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8100"
+    environment:
+      HF_HOME: /hf
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - ./onair:/app/onair:ro
+      - ${ONAIR_HF_CACHE:-/workspace/data/hf_cache}/hub:/hf/hub:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [models]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      retries: 4
+      start_period: 2m
+
+  # The agent: standard library only, built from the Dockerfile. It holds the tool layer
+  # and the audit log, so it is the service that gets the tightest settings.
+  agent:
+    build: .
+    image: onair-agent:0.1.0
+    command: ["chat", "--member", "m03", "--classifier", "--audit", "/audit/audit-session.jsonl"]
+    environment:
+      ONAIR_BASE_URL: http://planner:8000/v1
+      ONAIR_MODEL: Qwen/Qwen3.5-27B
+      ONAIR_CLASSIFIER_URL: http://classifier:8100
+      ONAIR_ACCOUNTS: /accounts/accounts.json
+      ONAIR_AUDIT_KEY: ${ONAIR_AUDIT_KEY:-}
+    user: "10001:10001"
+    read_only: true                # the image's files cannot be changed from inside
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    volumes:
+      - audit:/audit               # the audit log, and nothing else
+      - accounts:/accounts         # password records of the chat front end
+    networks: [models]
+    stdin_open: true               # the chat reads the keyboard
+    tty: true
+    depends_on:
+      planner:
+        condition: service_healthy
+      classifier:
+        condition: service_healthy
+
+networks:
+  # internal: no gateway and no route out. The three services reach each other by name
+  # and nothing else: not the internet, not the lab network.
+  models:
+    internal: true
+
+volumes:
+  audit:
+  accounts:

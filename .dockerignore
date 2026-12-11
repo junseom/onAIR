@@ -1,0 +1,22 @@
+# What the agent image must not hold or does not need (see Dockerfile, docs/container.md).
+
+# Secrets and local state: password records of the chat front end, evaluation output,
+# audit logs of earlier sessions.
+.onair/
+results/
+
+# History and tooling.
+.git/
+.gitignore
+.dockerignore
+.pytest_cache/
+**/__pycache__/
+**/*.pyc
+
+# Not used at run time: tests, documents, host launch scripts, the container definition.
+tests/
+docs/
+scripts/
+README.md
+Dockerfile
+compose.yaml

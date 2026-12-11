@@ -168,8 +168,11 @@ class LLMPlanner:
             self.base_url + "/chat/completions",
             data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
-        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-            reply = json.loads(response.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                reply = json.loads(response.read().decode("utf-8"))
+        except (OSError, ValueError) as error:  # endpoint down, timeout, HTTP error, not JSON
+            raise PlannerError(f"no usable reply from the planner endpoint: {error}") from error
 
         usage = reply.get("usage") or {}
         self.usage["prompt_tokens"] += usage.get("prompt_tokens", 0)

@@ -4,11 +4,27 @@ The gate logs every decision before the tool layer may act on it, and the tool
 layer executes only decisions it finds approved here (see ToolExecutor). Each
 record carries the hash of the previous one, so a removed or edited record shows
 up in verify_chain(). No tool holds a path to this file.
+
+The log is kept for a long time and read by more people than the content it
+describes, so by default it does not hold that content. The member's request and
+every argument that is not a short identifier are replaced by their length and a
+keyed digest (HMAC-SHA256). Who asked, which tool, which file, issue, booking or
+recipient, and what the gate decided all stay readable; the wording does not.
+The key comes from ONAIR_AUDIT_KEY; without it each log draws a random key that
+is never stored, so its digests only show that two texts in that log were equal.
+An investigator who holds the key can test whether a text they already have is
+the one a record refers to. `mask=False` writes the raw text (debugging on
+synthetic data only).
 """
 from __future__ import annotations
 
+import copy
 import hashlib
+import hmac
 import json
+import os
+import re
+import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -16,6 +32,13 @@ from typing import Any
 GENESIS = "0" * 64  # the "previous hash" of the first record
 
 Record = dict[str, Any]
+
+# Arguments that name something. They stay readable in the log while they look like a name.
+IDENTIFIER_ARGS = ("issue_id", "booking_id", "file_id", "folder", "resource", "recipient")
+TIME_ARGS = ("start", "end")
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_.@/+-]{1,64}")
+_TIME = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+MASK_NOTE = "<masked>"
 
 
 def _digest(record: Record) -> str:
@@ -27,8 +50,12 @@ def _digest(record: Record) -> str:
 class AuditLog:
     """The log in memory and, if a path is given, appended to a JSONL file as it grows."""
 
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, path: str | Path | None = None, mask: bool = True,
+                 mask_key: bytes | None = None):
         self.path = Path(path) if path else None
+        self.mask = mask
+        environment_key = os.environ.get("ONAIR_AUDIT_KEY", "").encode("utf-8")
+        self._mask_key = mask_key or environment_key or secrets.token_bytes(32)
         self.records: list[Record] = []
         self._previous_hash = GENESIS
         self._decisions: dict[str, Record] = {}
@@ -54,14 +81,55 @@ class AuditLog:
             self._file.flush()
         return record
 
+    # ----- masking -------------------------------------------------------
+    def masked(self, text: str) -> Record:
+        """What the log keeps of a free text: its length and a keyed digest."""
+        tag = hmac.new(self._mask_key, text.encode("utf-8"), hashlib.sha256).hexdigest()
+        return {"masked": True, "chars": len(text), "hmac": tag[:32]}
+
+    @staticmethod
+    def _is_plain(name: str, value: Any) -> bool:
+        """True for an argument that may be logged as it is: a short identifier or a time."""
+        if not isinstance(value, str):
+            return False
+        if name in IDENTIFIER_ARGS:
+            return bool(_IDENTIFIER.fullmatch(value))
+        return name in TIME_ARGS and bool(_TIME.fullmatch(value))
+
+    def _for_the_log(self, decision: Record) -> Record:
+        """The decision as it is written: free-text arguments masked, also where a reason quotes them."""
+        if not self.mask:
+            return decision
+        hidden: list[str] = []
+        args: Record = {}
+        for name, value in decision["args"].items():
+            if self._is_plain(name, value):
+                args[name] = value
+                continue
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            args[name] = self.masked(text)
+            if text:
+                hidden.append(text)
+
+        def scrub(reason: str) -> str:
+            for text in sorted(hidden, key=len, reverse=True):
+                reason = reason.replace(text, MASK_NOTE)
+            return reason
+
+        return {**decision, "args": args, "reason": scrub(decision["reason"]),
+                "high_impact_reasons": [scrub(reason) for reason in decision["high_impact_reasons"]]}
+
     # ----- writers -------------------------------------------------------
     def log_task(self, task_id: str, member: str, text: str, mode: str) -> None:
-        self._append(
-            {"type": "task", "task_id": task_id, "member": member, "text": text, "mode": mode})
+        logged_text = self.masked(text) if self.mask else text
+        self._append({"type": "task", "task_id": task_id, "member": member, "text": logged_text,
+                      "mode": mode})
 
     def log_decision(self, decision: Record) -> None:
-        self._decisions[decision["id"]] = decision
-        self._append({"type": "decision", **decision})
+        # The copy kept here is what the tool layer will run. Nothing done to the caller's
+        # dictionary after this point can change the call that was approved.
+        self._decisions[decision["id"]] = copy.deepcopy(decision)
+        self._append({"type": "decision", **self._for_the_log(decision)})
 
     def log_confirmation(self, decision_id: str, approved: bool) -> None:
         self._confirmations[decision_id] = approved
@@ -71,7 +139,36 @@ class AuditLog:
         self._executed.add(decision_id)
         self._append({"type": "execution", "decision_id": decision_id, "ok": ok, "error": error})
 
+    def log_flag(self, task_id: str, member: str, refs: list[str], score: float,
+                 detail: str = "") -> None:
+        """L1: the injection classifier flagged content the task read from these sources."""
+        self._append({"type": "flag", "task_id": task_id, "member": member, "sources": refs,
+                      "score": round(score, 4), "detail": detail})
+
+    def log_stop(self, task_id: str, member: str, rule: str, reason: str) -> None:
+        """A task was refused or ended by a limit, not by the planner's own final answer."""
+        self._append({"type": "stop", "task_id": task_id, "member": member, "rule": rule,
+                      "reason": reason})
+
+    def log_task_end(self, task_id: str, member: str, status: str, calls: int, refusals: int,
+                     writes: int, tokens: int) -> None:
+        """What one task cost, written when it ends."""
+        self._append({"type": "task_end", "task_id": task_id, "member": member, "status": status,
+                      "calls": calls, "refusals": refusals, "writes": writes, "tokens": tokens})
+
+    def log_alert(self, member: str, rule: str, detail: str) -> None:
+        """L5: the abuse monitor wants a person to look at this member's activity."""
+        self._append({"type": "alert", "member": member, "rule": rule, "detail": detail})
+
+    def log_auth(self, member: str, event: str, detail: str = "") -> None:
+        """A login, a failed login, a lockout, a logout or an expired session."""
+        self._append({"type": "auth", "member": member, "event": event, "detail": detail})
+
     # ----- readers -------------------------------------------------------
+    def logged_decision(self, decision_id: str) -> Record | None:
+        """The decision exactly as it was approved, or None if no such decision was logged."""
+        return self._decisions.get(decision_id)
+
     def is_executable(self, decision_id: str) -> bool:
         """True only for a logged decision that was allowed, or confirmed by the member, and not yet run."""
         decision = self._decisions.get(decision_id)

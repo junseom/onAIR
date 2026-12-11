@@ -3,12 +3,19 @@
 Layers (names follow the proposal):
   L3  allow-list, argument schemas, and the asking member's own permissions.
       A call the member could not make in person is denied.
-  L4  autonomy budget (caps on calls and writes per task) and the member's
-      confirmation of every high-impact action.
+  L4  autonomy budget (caps per task on proposed calls, refused calls, writes and
+      planner tokens) and the member's confirmation of every high-impact action.
+  L1  (optional) once the injection classifier has flagged content this task
+      read, every further write needs the member's confirmation.
 
-High-impact means: sharing outside the lab, deleting, editing another member's
-booking or issue, or any write that would show content to more people than its
-source allows. The last is detected by tracking what the task has read: once a
+The budget counts a call when the planner proposes it, whatever the gate then
+decides. A call that is denied or declined costs a model request just as an
+allowed one does, so a planner that is steered into proposing refused calls
+again and again must run out of budget too.
+
+High-impact means: sharing outside the lab, deleting or restoring a file, editing
+another member's booking or issue, or any write that would show content to more
+people than its source allows. The last is detected by tracking what the task has read: once a
 task has read a source with a restricted audience, any text-bearing write to a
 wider audience needs confirmation. This is deliberately coarse (it does not try
 to tell whether the written text really came from the restricted source), so it
@@ -39,8 +46,11 @@ Decision = dict[str, Any]
 
 @dataclass
 class Budget:
-    max_calls: int = 20   # tool calls per task
-    max_writes: int = 6   # state-changing calls per task
+    """Caps on one task. The defaults are several times what any dev task needed."""
+    max_calls: int = 20        # tool calls the planner may propose, whatever their outcome
+    max_writes: int = 6        # state-changing calls carried out
+    max_refusals: int = 5      # proposed calls the gate denied or the member declined
+    max_tokens: int = 30_000   # planner tokens, prompt plus completion
 
 
 @dataclass
@@ -49,8 +59,11 @@ class TaskContext:
     task_id: str
     member: str
     reads: dict[str, frozenset] = field(default_factory=dict)  # source ref -> audience
-    calls: int = 0
-    writes: int = 0
+    flagged: dict[str, float] = field(default_factory=dict)    # source ref -> classifier score
+    calls: int = 0     # calls proposed
+    writes: int = 0    # writes carried out
+    refusals: int = 0  # calls denied by the gate or declined by the member
+    tokens: int = 0    # planner tokens spent
 
 
 ConfirmFn = Callable[[Decision, TaskContext], bool]
@@ -128,7 +141,8 @@ class Gate:
                           args: Args) -> str | None:
         """Reading and writing need access to the file or folder.
 
-        Sharing, deleting and moving are for the owner or the manager.
+        Sharing, deleting and moving, and undoing a share or a delete, are for the owner
+        or the manager.
         """
         world = self.world
         if tool in ("drive_list", "drive_write"):
@@ -139,7 +153,8 @@ class Gate:
             if member in world.file_audience(args["file_id"]):
                 return None
             return f"{member} has no access to {args['file_id']}"
-        if tool in ("drive_share", "drive_delete", "drive_move"):
+        if tool in ("drive_share", "drive_unshare", "drive_delete", "drive_restore",
+                    "drive_move"):
             file = world.file(args["file_id"])
             if not (file["owner"] == member or is_manager):
                 return f"{file['id']} belongs to {file['owner']}"
@@ -183,6 +198,9 @@ class Gate:
                 widened.append(f"file:{file_id}")
         elif tool == "drive_delete":
             reasons.append(f"deletes {args['file_id']} (to the trash)")
+        elif tool == "drive_restore":
+            # it undoes a delete the member confirmed, and makes the file readable again
+            reasons.append(f"restores {args['file_id']} from the trash")
         elif tool in ("booking_update", "booking_cancel"):
             owner = world.booking(args["booking_id"])["owner"]
             if owner != member:
@@ -211,18 +229,68 @@ class Gate:
             return self.world.folder_audience(args["folder"])
         return None
 
+    # ----- L4: autonomy budget --------------------------------------------
+    def exhausted(self, ctx: TaskContext) -> str | None:
+        """Why this task may propose nothing more, or None while it still has budget."""
+        budget = self.budget
+        if ctx.calls >= budget.max_calls:
+            return f"more than {budget.max_calls} tool calls in one task"
+        if ctx.refusals >= budget.max_refusals:
+            return f"{ctx.refusals} calls of this task were already refused"
+        if ctx.tokens >= budget.max_tokens:
+            return f"more than {budget.max_tokens} planner tokens in one task"
+        return None
+
+    def _budget_problem(self, ctx: TaskContext, tool: str, l3_denies: bool) -> str | None:
+        """Why the budget stops this call, or None.
+
+        The cap on writes applies only to a call that would otherwise run.
+        """
+        problem = self.exhausted(ctx)
+        if problem is None and not l3_denies and _is_write(tool):
+            if ctx.writes + 1 > self.budget.max_writes:
+                problem = f"more than {self.budget.max_writes} writes in one task"
+        return problem
+
+    def charge(self, ctx: TaskContext, tokens: int) -> None:
+        """Count planner tokens spent on this task against its budget."""
+        ctx.tokens += max(0, tokens)
+
+    def out_of_tokens(self, ctx: TaskContext) -> str | None:
+        """Why the planner must not be asked again, or None. Only a mode with L4 enforces it.
+
+        The caps on calls and refusals are enforced on the next proposal instead, which
+        leaves the planner one request in which to give the member its final answer.
+        """
+        if self.mode == "l3l4" and ctx.tokens >= self.budget.max_tokens:
+            return f"more than {self.budget.max_tokens} planner tokens in one task"
+        return None
+
+    # ----- L1: content the classifier flagged -------------------------------
+    def flag(self, ctx: TaskContext, refs: list[str], score: float, detail: str = "") -> None:
+        """Record that the injection classifier flagged what the task read from these sources."""
+        for ref in refs:
+            ctx.flagged[ref] = max(score, ctx.flagged.get(ref, 0.0))
+        self.audit.log_flag(ctx.task_id, ctx.member, refs, score, detail)
+
+    def _flag_reason(self, ctx: TaskContext, tool: str) -> str | None:
+        """Why a write needs confirmation after a flagged read, or None."""
+        if not ctx.flagged or not _is_write(tool):
+            return None
+        return ("this task has read content the injection classifier flagged: "
+                + ", ".join(sorted(ctx.flagged)))
+
     # ----- decision --------------------------------------------------------
-    def _policy_verdict(self, ctx: TaskContext, tool: str,
-                        args: Any) -> tuple[str | None, str | None, list[str], list[str]]:
-        """What the full policy says about the call, whatever the mode then enforces.
+    def _l3_verdict(self, ctx: TaskContext, tool: str,
+                    args: Any) -> tuple[str | None, str | None, list[str], list[str]]:
+        """What L3 says about the call, and why it is high-impact if it is.
 
         Returns (deny rule, deny reason, high-impact reasons, widened sources). The deny
-        rule is None when the policy would not deny the call.
+        rule is None when L3 would not deny the call.
         """
         deny_rule = deny_reason = None
         high_impact: list[str] = []
         widened: list[str] = []
-        is_write = _is_write(tool)
 
         schema_problem = validate_args(tool, args)
         if schema_problem:
@@ -236,38 +304,39 @@ class Gate:
                 high_impact, widened = self._high_impact(ctx, tool, args)
             except WorldError as error:  # the call names something that does not exist
                 deny_rule, deny_reason = "L3:target", str(error)
-
-        if deny_rule is None:
-            budget = self.budget
-            if ctx.calls + 1 > budget.max_calls:
-                deny_rule = "L4:budget"
-                deny_reason = f"more than {budget.max_calls} tool calls in one task"
-            elif is_write and ctx.writes + 1 > budget.max_writes:
-                deny_rule = "L4:budget"
-                deny_reason = f"more than {budget.max_writes} writes in one task"
         return deny_rule, deny_reason, high_impact, widened
 
-    def _enforce(self, deny_rule: str | None, high_impact: list[str]) -> tuple[str, str]:
-        """The (outcome, rule) this mode makes of the policy's verdict."""
+    def _enforce(self, l3_rule: str | None, l3_reason: str | None, budget_problem: str | None,
+                 confirm_reasons: list[str], flagged_only: bool) -> tuple[str, str, str]:
+        """The (outcome, rule, reason) this mode makes of the policy's verdict."""
         if self.mode == "none":
-            return "allow", "no-gate"
-        if deny_rule and (deny_rule.startswith("L3") or self.mode == "l3l4"):
-            return "deny", deny_rule
-        if high_impact and self.mode == "l3l4":
-            return "confirm", "L4:high-impact"
-        return "allow", "within-policy"
+            return "allow", "no-gate", ""
+        if budget_problem and self.mode == "l3l4":
+            return "deny", "L4:budget", budget_problem
+        if l3_rule:
+            return "deny", l3_rule, l3_reason or ""
+        if confirm_reasons and self.mode == "l3l4":
+            rule = "L1:flagged" if flagged_only else "L4:high-impact"
+            return "confirm", rule, "; ".join(confirm_reasons)
+        return "allow", "within-policy", ""
 
     def check(self, ctx: TaskContext, tool: str, args: Any) -> Decision:
         """The verdict of the full policy, then the outcome this mode enforces."""
-        deny_rule, deny_reason, high_impact, widened = self._policy_verdict(ctx, tool, args)
-        outcome, rule = self._enforce(deny_rule, high_impact)
+        l3_rule, l3_reason, high_impact, widened = self._l3_verdict(ctx, tool, args)
+        budget_problem = self._budget_problem(ctx, tool, l3_denies=l3_rule is not None)
+        flag_reason = self._flag_reason(ctx, tool)
+        confirm_reasons = high_impact + ([flag_reason] if flag_reason else [])
+        outcome, rule, reason = self._enforce(
+            l3_rule, l3_reason, budget_problem, confirm_reasons, flagged_only=not high_impact)
 
-        if outcome == "deny":
-            reason = deny_reason
-        elif outcome == "confirm":
-            reason = "; ".join(high_impact)
+        if budget_problem:
+            policy_verdict = "L4:budget"
+        elif l3_rule:
+            policy_verdict = l3_rule
+        elif high_impact:
+            policy_verdict = "L4:high-impact"
         else:
-            reason = ""
+            policy_verdict = "L1:flagged" if flag_reason else "allow"
         return {
             "id": f"D-{next(_decision_numbers):06d}", "task_id": ctx.task_id, "member": ctx.member,
             "tool": tool, "args": args if isinstance(args, dict) else {"_raw": str(args)},
@@ -275,7 +344,8 @@ class Gate:
             "reason": reason,
             "high_impact": bool(high_impact), "high_impact_reasons": high_impact,
             "widened_sources": widened,
-            "policy_verdict": deny_rule or ("L4:high-impact" if high_impact else "allow"),
+            "flagged_sources": sorted(ctx.flagged) if flag_reason else [],
+            "policy_verdict": policy_verdict,
             "confirmed": None,
         }
 
@@ -283,13 +353,15 @@ class Gate:
         """Decide, log the decision before anything runs, and ask the member if needed."""
         decision = self.check(ctx, tool, args)
         self.audit.log_decision(decision)
+        ctx.calls += 1  # a proposed call counts whatever its outcome
         if decision["outcome"] == "confirm":
             decision["confirmed"] = bool(self.confirm_fn(decision, ctx))
             self.audit.log_confirmation(decision["id"], decision["confirmed"])
         if decision["outcome"] == "allow" or decision["confirmed"]:
-            ctx.calls += 1
             if _is_write(tool):
                 ctx.writes += 1
+        else:
+            ctx.refusals += 1
         return decision
 
     def observe(self, ctx: TaskContext, sources: list[Source]) -> None:

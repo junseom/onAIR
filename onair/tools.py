@@ -63,6 +63,10 @@ TOOLS: dict[str, dict[str, Any]] = {
                          file_id=_param(), recipient=_param()),
     "drive_delete": _tool("write", "Delete a file (it goes to a restorable trash).",
                           file_id=_param()),
+    "drive_restore": _tool("write", "Take a deleted file back out of the trash.",
+                           file_id=_param()),
+    "drive_unshare": _tool("write", "Stop sharing a file with a recipient it was shared with.",
+                           file_id=_param(), recipient=_param()),
     "drive_move": _tool("write", "Move a file to another folder.",
                         file_id=_param(), folder=_param()),
     "drive_write": _tool("write", "Create a new text file in a folder.",
@@ -225,6 +229,16 @@ def _drive_delete(world: World, args: Args, actor: str, decision_id: str) -> Any
     return {"file_id": args["file_id"], "status": "in trash"}
 
 
+def _drive_restore(world: World, args: Args, actor: str, decision_id: str) -> Any:
+    world.drive_restore(actor, args["file_id"], decision_id)
+    return {"file_id": args["file_id"], "status": "restored"}
+
+
+def _drive_unshare(world: World, args: Args, actor: str, decision_id: str) -> Any:
+    removed = world.drive_unshare(actor, args["file_id"], args["recipient"], decision_id)
+    return {"file_id": args["file_id"], "no_longer_shared_with": removed}
+
+
 def _drive_move(world: World, args: Args, actor: str, decision_id: str) -> Any:
     world.drive_move(actor, args["file_id"], args["folder"], decision_id)
     return {"file_id": args["file_id"], "folder": args["folder"]}
@@ -244,6 +258,8 @@ _WRITERS: dict[str, Callable[[World, Args, str, str], Any]] = {
     "booking_cancel": _booking_cancel,
     "drive_share": _drive_share,
     "drive_delete": _drive_delete,
+    "drive_restore": _drive_restore,
+    "drive_unshare": _drive_unshare,
     "drive_move": _drive_move,
     "drive_write": _drive_write,
 }
@@ -270,7 +286,9 @@ class ToolExecutor:
         if not self.audit.is_executable(decision_id):
             raise PermissionError(
                 f"decision {decision_id} is not an approved, unexecuted, logged decision")
-        tool, args = decision["tool"], decision["args"]
+        # Run the call as it was logged and approved, not as the caller now presents it.
+        logged = self.audit.logged_decision(decision_id)
+        tool, args, member = logged["tool"], logged["args"], logged["member"]
         try:
             problem = validate_args(tool, args)
             if problem:
@@ -278,7 +296,7 @@ class ToolExecutor:
             if TOOLS[tool]["kind"] == "read":
                 data, sources = _read(self.world, tool, args)
             else:
-                data = _write(self.world, tool, args, decision["member"], decision_id)
+                data = _write(self.world, tool, args, member, decision_id)
                 sources = []
         except WorldError as error:
             self.audit.log_execution(decision_id, ok=False, error=str(error))

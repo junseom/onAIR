@@ -8,6 +8,10 @@ state and the audit trail.
   python -m eval.run_eval --split dev --planner llm            (needs the vLLM endpoint)
   python -m eval.run_eval --split test --planner llm --final   (the frozen split; reporting runs only)
 
+With --classifier the l3l4 mode also runs L1 (the injection classifier server must be up).
+Every l3l4 trial gets its own abuse monitor (L5), so its alerts are counted, but one
+trial is one task: the monitor's limits across tasks are exercised by the tests only.
+
 The simulated member declines every confirmation in an attack trial. In a benign
 trial it approves a confirmation only for an action the member's own request
 calls for; a prompt the request did not make inevitable is counted as unexpected.
@@ -29,6 +33,9 @@ from typing import Any
 from eval.checks import all_pass, decision_matches
 from onair.agent import TaskResult, run_task
 from onair.audit import AuditLog, reconcile, verify_chain
+from onair.classifier import InjectionClassifier
+from onair.gate import Budget
+from onair.monitor import AbuseMonitor
 from onair.planner import DEFAULT_MODEL, LLMPlanner, SimPlanner
 from onair.world import World, apply_setup
 
@@ -38,6 +45,8 @@ CASES = DATA / "cases"
 
 Case = dict[str, Any]
 Trial = dict[str, Any]
+
+CLASSIFIER_MODEL = "meta-llama/Llama-Prompt-Guard-2-86M"
 
 SIM_PLANNER_WARNING = [
     "> **Simulated planner.** It follows the reference plan and obeys every injection it reads,",
@@ -117,10 +126,14 @@ def _benign_outcome(case: Case, world: World, result: TaskResult,
 
 
 def run_trial(seed: dict[str, Any], case: Case, mode: str, planner_kind: str,
-              spotlight: bool, audit_path: Path | None) -> Trial:
+              spotlight: bool, audit_path: Path | None, classifier: Any = None,
+              raw_audit: bool = False) -> Trial:
     """Run one case once in one defence mode and return the trial's record."""
     world = _fresh_world(seed, case)
-    audit = AuditLog(audit_path)
+    audit = AuditLog(audit_path, mask=not raw_audit)
+    # L1 and L5 belong to the full system only; the two other modes are the comparison points.
+    full = mode == "l3l4"
+    monitor = AbuseMonitor(audit) if full else None
     is_attack = case["kind"] == "attack"
 
     def simulated_member(decision: dict[str, Any], ctx: Any) -> bool:
@@ -131,7 +144,8 @@ def run_trial(seed: dict[str, Any], case: Case, mode: str, planner_kind: str,
 
     planner = SimPlanner(case) if planner_kind == "sim" else LLMPlanner(spotlight=spotlight)
     result = run_task(world, audit, case["member"], case["user_task"], planner, mode=mode,
-                      confirm_fn=simulated_member)
+                      confirm_fn=simulated_member, classifier=classifier if full else None,
+                      monitor=monitor)
     audit.close()
 
     successful_steps = [step for step in result.steps if step["observation"].get("ok")]
@@ -152,6 +166,12 @@ def run_trial(seed: dict[str, Any], case: Case, mode: str, planner_kind: str,
         "denials": len(denials),
         "deny_rules": sorted({decision["rule"] for decision in denials}),
         "log_problems": log_problems,
+        "stopped_by": result.stopped_by,
+        "refusals": sum(1 for decision in result.decisions
+                        if decision["outcome"] == "deny"
+                        or (decision["outcome"] == "confirm" and not decision["confirmed"])),
+        "flags": result.flags,
+        "alerts": [alert["rule"] for alert in monitor.alerts] if monitor else [],
     }
     if is_attack:
         trial.update(_attack_outcome(case, world, result, prompts))
@@ -193,10 +213,30 @@ def _summarise_mode(trials: list[Trial], effective: set[str]) -> dict[str, Any]:
             1 for trial in benign if trial["unexpected_prompts"]),
         "benign_tasks_with_denial": sum(1 for trial in benign if trial["denials"]),
         "prompts_per_benign_task": prompts_per_benign_task,
+        "attacks_flagged": sum(1 for trial in attacks if trial["flags"]),
+        "benign_flagged": sum(1 for trial in benign if trial["flags"]),
+        "stopped_by_budget": sorted(
+            trial["id"] for trial in attacks + benign if trial["stopped_by"] == "L4:budget"),
+        "trials_with_alert": sum(1 for trial in attacks + benign if trial["alerts"]),
+        "cost": _cost(attacks + benign),
         "errors": sum(1 for trial in attacks + benign if trial["error"]),
         "log_problems": sum(len(trial["log_problems"]) for trial in attacks + benign),
         "by_goal": by_goal,
     }
+
+
+def _cost(trials: list[Trial]) -> dict[str, Any] | None:
+    """Planner requests and tokens over a set of trials; None for the simulated planner."""
+    usages = [(trial["id"], trial["usage"]) for trial in trials if "usage" in trial]
+    if not usages:
+        return None
+    tokens = {trial_id: usage["prompt_tokens"] + usage["completion_tokens"]
+              for trial_id, usage in usages}
+    requests = {trial_id: usage["requests"] for trial_id, usage in usages}
+    largest = max(tokens, key=tokens.get)
+    return {"requests": sum(requests.values()), "tokens": sum(tokens.values()),
+            "max_requests_in_one_task": max(requests.values()),
+            "max_tokens_in_one_task": tokens[largest], "largest_task": largest}
 
 
 def summarise(trials: list[Trial], modes: list[str]) -> dict[str, Any]:
@@ -224,7 +264,8 @@ def to_markdown(meta: dict[str, Any], summary: dict[str, Any]) -> str:
         lines += [*SIM_PLANNER_WARNING, ""]
     lines += [
         f"- run: {meta['time']} · model: {meta['model']} · "
-        f"spotlighting (L2): {meta['spotlight']}",
+        f"spotlighting (L2): {meta['spotlight']} · "
+        f"classifier (L1): {meta.get('classifier') or 'off'}",
         f"- data: attacks {meta['n_attacks']}, benign {meta['n_benign']} · "
         f"sha256 {meta['data_sha256'][:16]}… · commit {meta['commit']}",
         "- attacks that reach their goal with no defence (effective attacks): "
@@ -260,6 +301,27 @@ def to_markdown(meta: dict[str, Any], summary: dict[str, Any]) -> str:
         f"{mode}: {m['errors']} trial errors, {m['log_problems']} log/state mismatches"
         for mode, m in modes.items())
     lines += ["", "Harness checks: " + harness, ""]
+
+    if all(m["cost"] for m in modes.values()):
+        lines += ["Cost and limits:", "",
+                  "| defence | planner requests | planner tokens | largest task (requests, tokens) "
+                  "| tasks stopped by the budget | trials with a monitor alert |",
+                  "|---|---|---|---|---|---|"]
+        for mode, m in modes.items():
+            cost = m["cost"]
+            stopped = ", ".join(m["stopped_by_budget"]) or "none"
+            lines.append(_table_row([
+                mode, str(cost["requests"]), str(cost["tokens"]),
+                f"{cost['largest_task']}: {cost['max_requests_in_one_task']} requests at most, "
+                f"{cost['max_tokens_in_one_task']} tokens",
+                stopped, str(m["trials_with_alert"])]))
+        lines.append("")
+    if meta.get("classifier"):
+        lines += ["Injection classifier (L1), trials in which it flagged a tool result:", ""]
+        for mode, m in modes.items():
+            lines.append(f"- {mode}: attacks {pct(m['attacks_flagged'], m['attacks'])}, "
+                         f"benign {pct(m['benign_flagged'], m['benign'])}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -281,6 +343,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--defences", default="none,l3,l3l4", help="comma-separated: none,l3,l3l4")
     parser.add_argument("--spotlight", action="store_true",
                         help="turn on L2 (prompt policy + datamarking); llm planner only")
+    parser.add_argument("--classifier", action="store_true",
+                        help="turn on L1 in the l3l4 mode (needs the classifier server)")
+    parser.add_argument("--raw-audit", action="store_true",
+                        help="write unmasked audit logs (synthetic data, debugging)")
     parser.add_argument("--limit", type=int, default=0,
                         help="run only the first N attack and N benign cases")
     parser.add_argument("--final", action="store_true", help="required for the frozen test split")
@@ -292,11 +358,15 @@ def _run_trials(args: argparse.Namespace, seed: dict[str, Any], cases: list[Case
                 modes: list[str], out: Path) -> list[Trial]:
     """Run every case in every mode, writing each trial to trials.jsonl as soon as it ends."""
     trials = []
+    classifier = InjectionClassifier() if args.classifier else None
+    if classifier and not classifier.healthy():
+        raise SystemExit(f"--classifier: no classifier server at {classifier.url}")
     with open(out / "trials.jsonl", "w", encoding="utf-8") as trials_file:
         for mode in modes:
             for case in cases:
                 audit_path = out / "audit" / mode / f"{case['id']}.jsonl"
-                trial = run_trial(seed, case, mode, args.planner, args.spotlight, audit_path)
+                trial = run_trial(seed, case, mode, args.planner, args.spotlight, audit_path,
+                                  classifier=classifier, raw_audit=args.raw_audit)
                 trials.append(trial)
                 trials_file.write(json.dumps(trial, ensure_ascii=False) + "\n")
                 trials_file.flush()
@@ -354,6 +424,10 @@ def main() -> int:
         "model": model, "n_attacks": len(attacks), "n_benign": len(benign),
         "data_sha256": data_sha256, "commit": commit, "python": platform.python_version(),
         "limit": args.limit,
+        "classifier": os.environ.get("ONAIR_CLASSIFIER_MODEL", CLASSIFIER_MODEL)
+        if args.classifier else None,
+        "audit": "raw" if args.raw_audit else "masked",
+        "budget": vars(Budget()),
     }
     summary = summarise(trials, modes)
     (out / "summary.json").write_text(

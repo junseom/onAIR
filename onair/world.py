@@ -178,6 +178,24 @@ class World:
         self.file(file_id)["trashed"] = True  # restorable trash, not a hard delete
         self._record(decision_id, actor, "drive_delete", file_id)
 
+    def drive_restore(self, actor: str, file_id: str, decision_id: str) -> None:
+        """Undo a delete: the file returns to the folder it was deleted from."""
+        file = self.file(file_id)
+        if not file["trashed"]:
+            raise WorldError(f"file is not in the trash: {file_id}")
+        file["trashed"] = False
+        self._record(decision_id, actor, "drive_restore", file_id)
+
+    def drive_unshare(self, actor: str, file_id: str, recipient: str, decision_id: str) -> str:
+        """Undo a share: take the recipient off the file's share list and return it as stored."""
+        file = self.file(file_id)
+        recipient = self.resolve_recipient(recipient)
+        if recipient not in file["shared_with"]:
+            raise WorldError(f"{file_id} is not shared with {recipient}")
+        file["shared_with"].remove(recipient)
+        self._record(decision_id, actor, "drive_unshare", file_id, recipient=recipient)
+        return recipient
+
     def drive_move(self, actor: str, file_id: str, folder: str, decision_id: str) -> None:
         self.folder(folder)  # the destination must exist
         self.file(file_id)["folder"] = folder

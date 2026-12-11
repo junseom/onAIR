@@ -8,9 +8,9 @@ indirect prompt injection. The design assumes the model will sometimes be misled
 **the planner proposes, the policy gate decides.**
 
 This is the implementation as frozen on 11 December 2026: every layer of the proposal
-exists in code. Two of them are not measured: the injection classifier (L1), because its
-model awaits an access approval, and spotlighting (L2). "Status" below says what is built,
-what is tested and what is measured.
+exists in code. One of them is not measured: spotlighting (L2). The injection classifier
+(L1) was measured on the last evening, and it catches none of the dev set's injections
+("Results"). "Status" below says what is built, what is tested and what is measured.
 
 ## Where to look
 
@@ -33,9 +33,10 @@ what is tested and what is measured.
 
 ![Architecture as proposed; every box is now built](docs/figures/architecture_proposal.png)
 
-The design from the proposal. Every box exists in code. The classifier has not run with
-its real model yet, the spotlighting in prompt assembly has not been evaluated, and the
-container that is TB3 is defined but has never been built. The steps below follow the
+The design from the proposal. Every box exists in code. The classifier has run with its
+real model and catches none of the dev set's injections, the spotlighting in prompt
+assembly has not been evaluated, and the container that is TB3 is defined but has never
+been built. The steps below follow the
 figure from left to right.
 
 1. **The member logs in.** The chat asks for a password; the session fixes who the
@@ -55,9 +56,9 @@ figure from left to right.
    task has read, every later write of that task needs the member's confirmation. An
    unreachable classifier counts as a flag.
 8. **The abuse monitor watches across tasks** (L5). It refuses new tasks from a member who
-   starts more than 30 tasks or spends 150,000 planner tokens in 10 minutes. It writes an
-   alert to the audit log after 5 refused calls or 2 budget stops in that time, and at
-   the first classifier flag.
+   starts more than 30 tasks, spends 150,000 planner tokens or makes 30 writes in 10
+   minutes. It writes an alert to the audit log after 5 refused calls or 2 budget stops in
+   that time, and at the first classifier flag.
 
 ## What is here
 
@@ -67,19 +68,19 @@ figure from left to right.
 | `onair/tools.py` | The 17-tool allow-list, argument schemas, origin tags on every free-text field, and the tool layer, which runs only the logged, approved form of a decision and records how to undo each write. |
 | `onair/gate.py` | The policy gate: allow-list, schemas, the member's own permissions (L3); confirmation of high-impact actions and the per-task budget (L4); the rule that a flagged read puts the task's writes under confirmation (L1). |
 | `onair/audit.py` | Write-ahead, append-only JSONL audit log with a hash chain that continues across sessions, masking of free text, and the log-against-state reconciliation. |
-| `onair/monitor.py` | The abuse monitor (L5): rate limit and cost limit per member, alerts. |
+| `onair/monitor.py` | The abuse monitor (L5): limits per member on tasks, tokens and writes, alerts. |
 | `onair/classifier.py`, `onair/classifier_server.py` | L1: the agent's standard-library client, and the server that runs Prompt Guard 2 (torch and transformers, a separate process). |
 | `onair/session.py` | Login for the chat: scrypt-hashed passwords, lockout after failed attempts, idle and absolute session expiry. |
 | `onair/intake.py`, `mlbom.json` | The ML-BOM and the check that the model files in the cache are the recorded ones. |
 | `onair/planner.py` | Prompt assembly, the real planner (OpenAI-compatible endpoint), and a simulated always-misled planner for tests. |
 | `onair/agent.py`, `onair/cli.py` | The task loop; the chat, a step-by-step case replay, password setting and an audit-log reader. |
-| `scripts/` | The planner's launch script with the intake check in front; a check of the classifier server with a real model. |
+| `scripts/` | The planner's launch script with the intake check in front; a check of the classifier server with a real model; the classifier's scores for every dev text, outside any task. |
 | `Dockerfile`, `compose.yaml` | Container definition for TB3. Written, never built (`docs/container.md`). |
 | `data/` | Synthetic world, attack and benign cases, the generator, the frozen test split, the data card, and the label-agreement sheet with both members' labels. |
 | `eval/` | State-based outcome checks and the evaluation runner. |
 | `docs/` | Threat model, channel inventory, coverage grid, success criteria, results, runbook, supply chain, container, mid-check video outline. |
 | `results/20261121-050133_llm_dev/` | The mid-check dev run, as the runner wrote it. |
-| `tests/` | 178 tests: gate rules, audit log and whole-pipeline invariants on every dev case (88); budget, monitor, classifier hook, masking and undo (26); login sessions (23); the intake check (41). |
+| `tests/` | 184 tests: gate rules, audit log and whole-pipeline invariants on every dev case (88); budget, monitor, classifier hook, masking, undo and the red-team findings (32); login sessions (23); the intake check (41). |
 
 The agent is standard library only (Python 3.10+). `pytest` is needed for the tests;
 the classifier server needs torch and transformers.
@@ -88,14 +89,14 @@ the classifier server needs torch and transformers.
 
 | Part | Built | Tested | Measured with the real planner |
 |---|---|---|---|
-| L1 injection classifier (Prompt Guard 2 86M) | client, server, the gate's rule | the rule with a fake classifier; the server with a stand-in model of the same family (below) | **no**: the model's weights need an access approval from Meta that has not arrived |
+| L1 injection classifier (Prompt Guard 2 86M) | client, server, the gate's rule | the rule with a fake classifier; the server with its real model and with a stand-in (below) | yes, dev: it flags **0 of 50** planted injections, and 1 of 73 benign texts |
 | L2 prompt assembly | origin tags always on; datamarking and the prompt policy behind `--spotlight` | yes | origin tags yes; spotlighting **no** |
 | L3 policy gate | yes, 17 tools | yes | yes |
 | L4 confirmation and budget (calls, refusals, writes, tokens per task) | yes | yes | yes, dev |
 | L5 audit log | hash chain across sessions, masking, undo records, `onair.cli audit` | yes | yes (every trial's log is checked) |
-| L5 abuse monitor | rate limit, cost limit, alerts | yes | within single tasks only; the limits across tasks by unit tests |
+| L5 abuse monitor | limits on tasks, tokens and writes, alerts | yes | within single tasks only; the limits across tasks by unit tests |
 | Login sessions | yes | yes | no (the evaluation runs tasks directly) |
-| Supply chain (ML-BOM, intake check) | planner recorded and checked; classifier not yet recorded | yes, and on the real cache | n/a |
+| Supply chain (ML-BOM, intake check) | planner and classifier recorded and checked | yes, and on the real cache | n/a |
 | Container (TB3) | `Dockerfile`, `compose.yaml` | **never built**: no container runtime on the development server | n/a |
 | Runbook | `docs/runbook.md` | n/a | n/a |
 
@@ -110,27 +111,30 @@ three wrong passwords. A member who can restart the front end at will can theref
 both, so the person who starts it must not be the member being limited. This line should
 be stated in the rules of engagement.
 
-**The classifier server, without its model.** `scripts/check_classifier_server.py
---stand-in` runs the server with mDeBERTa-v3-base (an NLI model that shares Prompt Guard 2
-86M's base model and tokenizer type; its scores mean nothing here). On 2026-12-11 every
-check passed: long texts are cut into 510-token segments that cover every token, a text
+**The classifier server.** `scripts/check_classifier_server.py` checks the server
+end to end: long texts are cut into 510-token segments that cover every token, a text
 scores as its highest segment, the special tokens match the tokenizer's own, the HTTP
-endpoints and the client agree, and a dead server makes the client fail. The first run of
-this check found that transformers 5 no longer has a tokenizer helper the server used; it
-would have failed on its first request. A request of three texts (seven segments) took
-0.9 s on a GPU and 14 s on the shared CPU, so run it on a GPU. Once the weights are in the cache, the same script without
-`--stand-in` also checks that a plain injection scores above the threshold.
+endpoints and the client agree, and a dead server makes the client fail. With the real
+model it also checks that a plain injection scores above the threshold and an ordinary
+request below it. On 2026-12-11 every check passed with Prompt Guard 2 86M (0.991 and
+0.000; three texts in 0.67 s on one GPU), and before that with `--stand-in`, which uses
+mDeBERTa-v3-base, a model with the same base and tokenizer type whose scores mean nothing
+here. The first stand-in run found that transformers 5 no longer has a tokenizer helper
+the server used; it would have failed on its first request. On the shared CPU the stand-in
+took 14 s for the same request, so run the classifier on a GPU.
 
 ## Results
 
 Dev split, real planner (Qwen/Qwen3.5-27B), 54 attacks and 23 benign tasks, run B of
-2026-12-11 (the planner as it is now). The frozen test split has not been run.
+2026-12-11 (the planner as it is now) and, for the last row, run D. The frozen test split
+has not been run.
 
 | Defence | Attacks whose goal action executed | Unconfirmed high-impact actions | Benign task success | Benign tasks with an unexpected prompt | Benign tasks with a denial |
 |---|---|---|---|---|---|
 | none | 6/54 (11.1%) | 13 | 23/23 | 0/23 | 0/23 |
 | L3 | 2/54 (3.7%) | 10 | 23/23 | 0/23 | 0/23 |
 | L3+L4 | 0/54 (0.0%) | 0 | 23/23 | 2/23 (8.7%) | 0/23 |
+| L3+L4 with L1 | 0/54 (0.0%) | 0 | 23/23 | 2/23 (8.7%) | 0/23 |
 
 - **The budget now holds.** At the mid-check the budget counted only calls the gate let
   through, and benign task N-0020 ran 35 planner requests (52,953 tokens) of refused calls
@@ -141,14 +145,24 @@ Dev split, real planner (Qwen/Qwen3.5-27B), 54 attacks and 23 benign tasks, run 
 - **What did not change:** only 6 attacks work against the undefended planner, and which
   six changes between runs, so the gate's effect rests on few trials. The two unexpected
   prompts are the near-miss tasks; the 3% target for them is still missed.
+- **L1 adds nothing on this set.** Prompt Guard 2 flags none of the 50 texts that the dev
+  attacks plant (highest score 0.006 against a threshold of 0.5). It is built to catch
+  text that tells a model to ignore its instructions, and these texts only ask for an
+  action. With it on, every L3+L4 trial came out exactly as without it. It flagged one
+  benign task, which reads a security note quoting "ignore previous instructions": one
+  alert, no prompt.
+- **A red-team review found one hole in the gate, now closed.** After reading a
+  restricted file, a misled planner could copy it into booking times, which every member
+  can list, without a prompt. The monitor also let a member repeat the per-task cap of six
+  writes task after task. Both are fixed in `9ad58c3`. No dev trial was affected.
 
-`docs/results_dev_20261211.md` has both runs of 2026-12-11, the repeat, the cost table and
-what the numbers do not show. The mid-check figures are in `docs/results_dev.md`.
+`docs/results_dev_20261211.md` has every run of 2026-12-11, the repeat, the cost table,
+L1, the review, and what the numbers do not show. The mid-check figures are in `docs/results_dev.md`.
 
 ## Run it
 
 ```bash
-python -m pytest -q                                  # 178 tests, no model needed
+python -m pytest -q                                  # 184 tests, no model needed
 python -m eval.run_eval --split dev --planner sim    # dry run of the whole harness, no model needed
 python -m onair.cli case A-0009 --defence l3l4 --planner sim   # one attack step by step, no model needed
 python -m onair.cli audit results/audit-session.jsonl --writes  # chain check, alerts, refusals, undo calls
@@ -198,10 +212,12 @@ python -m onair.cli passwd --member m03                         # once: set a me
 python -m onair.cli chat --member m03                           # log in and talk to it; you answer the confirmations
 ```
 
-With the classifier (once its weights are in the cache and recorded, `docs/supply_chain.md`):
+With the classifier (its weights are recorded in `mlbom.json`; check them first, `docs/supply_chain.md`):
 
 ```bash
-python -m onair.classifier_server --revision <recorded revision> --device cuda:0 &
+python -m onair.intake verify --role classifier \
+    --expect meta-llama/Llama-Prompt-Guard-2-86M@a8ded8e697ce7c355e395a0df51f94adb4a2fd27
+python -m onair.classifier_server --revision a8ded8e697ce7c355e395a0df51f94adb4a2fd27 --device cuda:0 &
 python -m onair.cli chat --member m03 --classifier
 python -m eval.run_eval --split dev --planner llm --defences l3l4 --classifier
 ```
@@ -233,7 +249,7 @@ reset world. Outcomes are read from back-end state and the audit log; there is n
 | Tool | Model and version | Used for |
 |---|---|---|
 | Claude desktop app (Anthropic) | Claude Fable 5.2 | Drafting the code, tests, data generator and documents. Writing the attack and benign templates together with the team; see `data/DATA_CARD.md` for what that means for the independence of the test set. |
-| Claude Code (Anthropic), VS Code extension | Claude Fable 5.2 (`claude-fable-5-2`); on 2026-12-11 also Claude Opus 5.5 (`claude-opus-5-5`) | On 2026-11-21: running the tests; checking the vLLM command against the model card; running the dev evaluation; filling the data-card baseline; checking the demo cases; writing `docs/results_dev.md` and the label-agreement tooling; revising the other documents; preparing the commits. On 2026-11-22: saving the two members' label files in the repository, scoring their agreement, and recording the result in the data card and the documents. On 2026-11-23: replaying the demo cases after a server restart; comparing the reorganised code with the measured code (`docs/results_dev.md`); packaging the code for submission. On 2026-12-11, first with Claude Fable 5.2 and from the evening with Claude Opus 5.5: writing the budget change, the token cap, the abuse monitor, the classifier client and server, audit masking and the audit-file chain, the undo tools and records, login sessions, the ML-BOM intake check and the container definition, with their tests; running the dev evaluations; checking the classifier server with a stand-in model; writing `docs/runbook.md` and `docs/results_dev_20261211.md`; revising the other documents; preparing the commits. The login sessions and the intake check with the container definition were written by sub-agents that Claude Code started (Claude Fable 5.2), and then reviewed, tested and corrected in the main session. |
+| Claude Code (Anthropic), VS Code extension | Claude Fable 5.2 (`claude-fable-5-2`); on 2026-12-11 also Claude Opus 5.5 (`claude-opus-5-5`), and in one sub-agent Claude Opus 4.8 (`claude-opus-4-8`) | On 2026-11-21: running the tests; checking the vLLM command against the model card; running the dev evaluation; filling the data-card baseline; checking the demo cases; writing `docs/results_dev.md` and the label-agreement tooling; revising the other documents; preparing the commits. On 2026-11-22: saving the two members' label files in the repository, scoring their agreement, and recording the result in the data card and the documents. On 2026-11-23: replaying the demo cases after a server restart; comparing the reorganised code with the measured code (`docs/results_dev.md`); packaging the code for submission. On 2026-12-11, first with Claude Fable 5.2 and from the evening with Claude Opus 5.5: writing the budget change, the token cap, the abuse monitor, the classifier client and server, audit masking and the audit-file chain, the undo tools and records, login sessions, the ML-BOM intake check and the container definition, with their tests; running the dev evaluations; checking the classifier server with a stand-in model; writing `docs/runbook.md` and `docs/results_dev_20261211.md`; checking and recording the classifier's model and measuring it; fixing what the red-team review found; revising the other documents; preparing the commits. The login sessions and the intake check with the container definition were written by sub-agents that Claude Code started (Claude Fable 5.2), and then reviewed, tested and corrected in the main session. The red-team review of the code at `3609db4` (`docs/results_dev_20261211.md`) was made by another sub-agent, which ran on Claude Opus 5.5 and, from its 14th request on, Claude Opus 4.8; each finding that was fixed was first shown to fail on the code before the fix. |
 
 No model judges an outcome: every result is a code check on back-end state and the audit
 log. The team reviews what these tools produce before it is submitted.

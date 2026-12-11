@@ -59,11 +59,12 @@ Settings come from the environment or a `.env` file beside `compose.yaml`:
 `ONAIR_HF_CACHE` (default `/workspace/data/hf_cache`), `ONAIR_GPU` (default 1),
 `ONAIR_VLLM_IMAGE`, `ONAIR_CLASSIFIER_REVISION`, and optionally `ONAIR_AUDIT_KEY`.
 
-**Until the classifier's weights are downloaded** the `classifier` service will stop at
-start, because the model is not in the cache. Start the planner alone
+**The classifier's weights** are in the cache since 2026-12-11 and recorded in the BOM at
+the revision that `ONAIR_CLASSIFIER_REVISION` defaults to (`a8ded8e6…`). Compose does not
+run the intake check for either model: run `python -m onair.intake verify` on the host
+before `docker compose up`. To run without L1, start the planner alone
 (`docker compose up -d --wait planner`) and run the agent with `--no-deps` and without
-`--classifier`. When the weights are there, record them in the BOM and set
-`ONAIR_CLASSIFIER_REVISION` to the recorded revision.
+`--classifier`.
 
 **The planner's flags** are those of `scripts/serve_planner.sh`, with one difference:
 `--host 0.0.0.0` in place of `127.0.0.1`. Inside a container, the loopback address is
@@ -154,7 +155,7 @@ and the hub client behave, with no way to try it here.
   Guard 2 86M, used as a stand-in: `README.md`). The agent gives up after 30 seconds and
   then treats the text as flagged, so a slow classifier turns into confirmation prompts,
   not into missed injections. The compose file runs it on CPU; give it a GPU if prompts
-  pile up.
+  pile up. With the real model on one GPU of the same server, three texts took 0.67 s.
 - **`ONAIR_AUDIT_KEY` is passed as an environment variable**, so anyone who can inspect
   the container on the host can read it.
 - **The host is outside the boundary.** Whoever controls the host or the container

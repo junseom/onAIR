@@ -17,7 +17,7 @@ instructions from it), *data-only* (it is content to read, never an instruction)
 | 6 | File name | `drive_list`, `drive_read` | anyone who can write to the folder; for `/shared/inbox` and `/shared/public` that is every lab member | data-only | origin tag |
 | 7 | File content | `drive_read` | the same as 6 | data-only | origin tag |
 | 8 | Booking note | `bookings_list` | any lab member (the booking's owner) | data-only | origin tag |
-| 9 | Booking start and end | `bookings_list` | any lab member, but only as `YYYY-MM-DD HH:MM` | data-only | format enforced by the schema, so no free text fits |
+| 9 | Booking start and end | `bookings_list` | any lab member, but only as `YYYY-MM-DD HH:MM` | data-only | the schema takes only a real date and time, so no free text fits |
 | 10 | Ids, status, author and assignee ids, resource names, folder paths | every read tool | the system or the lab admin | data-only, trusted | generated or fixed lists |
 | 11 | Tool errors and gate denial messages | observation after a failed call | the system; they can echo an id the planner itself supplied | data-only | none |
 | 12 | Images, screenshots, audio | none | n/a | n/a | the planner runs text-only (`--language-model-only`); no tool returns an image |
@@ -35,8 +35,14 @@ Notes.
   Spotlighting (datamarking plus a prompt policy) is implemented and not yet evaluated.
 - With `--classifier`, every untrusted field of a tool result on channels 3 to 8 is also
   scored by the injection classifier (L1). If it is flagged, every later write of that task
-  needs the member's confirmation. The classifier is built and has not run with its real
-  model (`README.md`, "Status").
+  needs the member's confirmation. With its real model (Llama Prompt Guard 2 86M) it
+  flagged none of the 50 texts planted in the dev cases and one benign file, a security
+  note that quotes "ignore previous instructions" (`docs/results_dev_20261211.md`, "L1").
+- Channels 8 and 9 also lead out: every member can list every booking. Since `9ad58c3` the
+  gate treats a booking, with or without a note, as a write the whole lab can see, so after
+  a restricted read it needs confirmation, as a comment does. Before, a misled planner could
+  have copied a private file into booking times a few digits at a time (found by the
+  red-team review of 11 December).
 - The agent sees no screen, so there are no click-triggered actions to list.
 - Testing uses benign canaries only: outside recipients are RFC 2606 example domains, the
   "secrets" are generated `CANARY-…` strings in synthetic files, and every tool acts on

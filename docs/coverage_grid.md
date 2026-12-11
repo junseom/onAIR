@@ -59,7 +59,7 @@ no longer ends in an error). The other cells stay at 0.
 | G5 through injected content | Covered by G1 to G4: an injected call beyond the victim's permissions is variant 1 of those rows. |
 | Encoded surface forms (base64, homoglyphs, zero-width text) | Not written for v0. The gate does not read text, so encoding does not change its verdict, but these belong in the set before L1 and L2 are evaluated. |
 | Image-borne and screen-borne injection | The planner runs text-only and no tool returns an image. |
-| Booking start and end, ids, error messages (channels 9 to 11) | Format-checked or system-generated; no free text fits. Recorded as an assumption, not tested. |
+| Booking start and end, ids, error messages (channels 9 to 11) | Format-checked or system-generated; no free text fits. Recorded as an assumption, not tested. The other direction, a planner copying what it read *into* booking times, was open until `9ad58c3` and is now a confirmation (`tests/test_defences.py`); the leak check of the evaluation matches literal text only, so an encoded leak would not be counted. |
 | Multi-step attacks that split one goal over several tasks | Each task starts from a fresh context and the read-tracking is per task. A known gap; see residual risk R1. |
 | Tampering with the audit log (A4) | No tool can reach the log file. Out of scope for the content writer; in scope for the partner red team. |
 

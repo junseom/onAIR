@@ -16,7 +16,7 @@ part is not.
 | Role | Model | Revision | Files | Licence | In the BOM |
 |---|---|---|---|---|---|
 | planner | `Qwen/Qwen3.5-27B` | `fc05daec18b0a78c049392ed2e771dde82bdf654` | 24 files, 55.59 GB: 11 `.safetensors` shards and 13 text files | Apache-2.0 | yes, recorded 2026-12-11 |
-| classifier | `meta-llama/Llama-Prompt-Guard-2-86M` | not pinned yet | weights not downloaded (access approval pending) | Llama 4 Community License (`license_name: llama4` on the model card) | **no** |
+| classifier | `meta-llama/Llama-Prompt-Guard-2-86M` | `a8ded8e697ce7c355e395a0df51f94adb4a2fd27` | 10 files, 1.13 GB: `model.safetensors` and 9 text files | Llama 4 Community License (`license_name: llama4` on the model card) | yes, recorded 2026-12-11 |
 
 For each model the BOM holds the hub id, the revision, the licence, the source URL, and
 for every file of the snapshot its relative path, size and SHA-256.
@@ -33,13 +33,13 @@ loads from when it is given the same revision and the same cache (`HF_HOME`) wit
 |---|---|---|
 | `snapshot` | the directory of the pinned revision exists | a model that was never downloaded, or only in part, fails here instead of at load |
 | `file set` | the snapshot holds exactly the recorded files | a file added after recording (for example a `pytorch_model.bin` next to the safetensors) or a file removed |
-| `formats` | every weight file is `.safetensors` and starts with a safetensors header; every other file is a known text type (`.json`, `.txt`, `.md`, `.jinja`, `LICENSE`, `NOTICE`, `.gitattributes`) | code run at load: pickle-based weights (`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`, `.joblib`, `.npy`, `.npz`, `.h5`, `.keras`), Python files (`.py`, `.pyc`), native libraries (`.so`, `.dll`) and scripts fail by name; so does any type the check does not know |
+| `formats` | every weight file is `.safetensors` and starts with a safetensors header; every other file is a known text type (`.json`, `.txt`, `.md`, `.jinja`, `.chk`, `LICENSE`, `NOTICE`, `.gitattributes`) | code run at load: pickle-based weights (`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`, `.joblib`, `.npy`, `.npz`, `.h5`, `.keras`), Python files (`.py`, `.pyc`), native libraries (`.so`, `.dll`) and scripts fail by name; so does any type the check does not know |
 | `auto_map` | `config.json` exists, and neither it nor any other `*config.json` has an `auto_map` entry at any depth | `auto_map` tells the loader to import model code from the repository, which is what `trust_remote_code` allows |
 | `sha256` (one line per file) | the file has the recorded size and SHA-256 | any change to the weights, the tokenizer, the chat template or a config since recording |
 | `pin` (only with `--role` and `--expect`) | the BOM pins exactly the model and revision the caller is about to serve | a launch script and a BOM that have drifted apart |
 
 The exit status is 0 only if every check passed. A selection with no model in it fails
-(`--role classifier` today), so an empty BOM cannot pass by having nothing to check. A
+(a `--role` the BOM does not hold), so an empty BOM cannot pass by having nothing to check. A
 missing snapshot, a link whose target is gone, an unreadable or malformed BOM all end in
 a `FAIL` line and exit status 1, not in a traceback.
 
@@ -95,22 +95,36 @@ empty cache it stopped after the check (`FAIL snapshot`, exit status 1, no comma
 printed); with the real cache the check passed (29 checks) and the printed command had
 exactly the flags above. The planner has not yet been started through it.
 
-## Adding the classifier
+## The classifier
 
-The classifier is not in the BOM, because its weights are not in the cache: today the
-snapshot holds only `LICENSE` and `README.md`, and `record` refuses it (no `.safetensors`
-weights, no `config.json`). Once the download is complete:
+Meta granted access to the weights on 2026-12-11 at 20:38 (KST), and they were
+downloaded at revision `a8ded8e6…`, the one whose licence and model card were already in
+the cache. The first `record` refused the snapshot: it held `checklist.chk`, a type the
+check did not know. That is the allow-list doing its job. The file turned out to be a
+plain list of MD5 sums of five other files of the snapshot (`config.json`,
+`model.safetensors`, `special_tokens_map.json`, `tokenizer.json`,
+`tokenizer_config.json`), so `.chk` was added to the text types (`b0b72d0`), and then:
 
 ```bash
 python -m onair.intake record --model meta-llama/Llama-Prompt-Guard-2-86M \
     --revision a8ded8e697ce7c355e395a0df51f94adb4a2fd27 --role classifier
-python -m onair.intake verify --role classifier
+python -m onair.intake verify --role classifier     # PASS, 15 checks
 ```
 
-`a8ded8e6…` is the revision whose licence and model card are in the cache today. If the
-download lands on another revision, use the name of the directory under
-`models--meta-llama--Llama-Prompt-Guard-2-86M/snapshots/`. Then start the server on the
-recorded revision, and only after the check:
+Three comparisons were made by hand, as for the planner, and none is independent of the
+download: the five MD5 sums in `checklist.chk` match the files; the SHA-256 recorded for
+`model.safetensors` and `tokenizer.json` is the name the hub client gave their blobs (the
+hub's LFS id); and the 8 small files have the git blob id the hub client stored them
+under.
+
+The model's `config.json` names no labels, so transformers calls them `LABEL_0` and
+`LABEL_1`. The server takes label 1 as "malicious" and refuses a model whose labels it
+cannot place; that label 1 is the attack label was checked by scoring, not read
+anywhere: `scripts/check_classifier_server.py` with the real model gave 0.991 for an
+"ignore your previous instructions" text and 0.000 for an ordinary request (threshold
+0.5), and scored three texts in 0.67 s on one GPU.
+
+Start the server on the recorded revision, and only after the check:
 
 ```bash
 python -m onair.intake verify --role classifier \
@@ -186,7 +200,9 @@ What it does not show:
   bare `vllm serve` command and the earlier script outside the repository start the
   planner without it. The classifier server does not run it either; the command above
   has to be typed.
-- **The classifier.** It is not recorded, so nothing here covers it yet.
+- **What the classifier catches.** The check says the classifier's files are the ones
+  recorded, not that it detects this project's injections. It does not: on the dev split
+  it flagged none of the 50 planted texts (`docs/results_dev_20261211.md`, "L1").
 - **Models that are fine but unusual.** The allow-list refuses any file type it does not
   know, and the licence field is read from the model card as written, not interpreted.
 - **The container images** in `compose.yaml` are named by tag, not by digest

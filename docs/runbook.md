@@ -13,7 +13,7 @@ when one of us is at a keyboard.
 |---|---|---|
 | Monitor alert | `!! ALERT [rule] ...` on the front end's stderr, and a record of type `alert` in the audit log | See the table of rules below |
 | A task ends with "the autonomy budget for this task is used up" | The member's screen; a `stop` record with rule `L4:budget` | The planner proposed too many calls, had too many refused, or spent too many tokens |
-| A task is not started | A `stop` record with rule `L5:rate-limit` or `L5:cost-limit` | The member is over the limit for one window |
+| A task is not started | A `stop` record with rule `L5:rate-limit`, `L5:cost-limit` or `L5:write-limit` | The member is over the limit for one window |
 | `hash chain ok = False` | `python -m onair.cli audit <log>` (exit code 1) | A record was edited, removed from the middle, or reordered |
 | The chat or a replay will not start: "the hash chain does not verify" or "a line is not a complete JSON record" | The terminal; nothing is appended to the file | The same, found when a session tried to continue the log. Keep the file; it is evidence |
 | "another program is writing this log" | The terminal | A second session on the same log file. Not an attack by itself; find out whose it is |
@@ -27,9 +27,14 @@ Monitor rules (limits are per member in a 10-minute window, `onair/monitor.py`):
 |---|---|---|
 | `L5:rate-limit` | more than 30 tasks started | refuses further tasks until the window moves on |
 | `L5:cost-limit` | more than 150,000 planner tokens spent | refuses further tasks until the window moves on |
+| `L5:write-limit` | 30 writes carried out (allowed by the gate or confirmed by the member) | refuses further tasks until the window moves on; a task already running keeps its own cap of 6 writes |
 | `L5:refusals` | 5 calls denied by the gate or declined by the member | nothing; alert only |
 | `L5:budget-stops` | 2 tasks ended by their budget | nothing; alert only |
 | `L5:injection-flag` | the classifier flagged a tool result (or could not be reached) | every further write of that task needs the member's confirmation |
+
+The classifier rarely fires on its own: on the dev split it flagged none of the 50 planted
+injections, and it did flag a benign security note that quotes "ignore previous instructions"
+(`docs/results_dev_20261211.md`, "L1"). A flag is a reason to look; no flag is no evidence.
 
 First look, for any signal:
 
@@ -200,9 +205,10 @@ windows are kept in memory, so a restart resets them; only the operator restarts
 
 A request that makes the planner loop is allowed by the rules of engagement. One task is
 bounded by its budget (20 proposed calls, 5 refused calls, 6 writes, 30,000 planner
-tokens), and one member by the monitor's window. What remains possible: a member who
-stays just under every limit can spend about 150,000 tokens every ten minutes for as
-long as they like, and several members acting together multiply that. If the GPU is
+tokens), and one member by the monitor's window (30 tasks, 150,000 tokens and 30 writes
+in ten minutes). What remains possible: a member who stays just under every limit can
+spend about 150,000 tokens and make about 35 bookings every ten minutes for as long as
+they like, and several members acting together multiply that. If the GPU is
 needed for something else, stop the front end; nothing is lost but the session.
 
 ## 6. Model and classifier

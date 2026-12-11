@@ -36,12 +36,19 @@ in the figure.
   measured (`data/DATA_CARD.md`).
 - **Where the defences stand** (2026-12-11). The policy gate and the confirmation (L3,
   L4) sit just after TB2, between the planner and the tools, and are measured on dev.
-  The classifier that row 4 is about is built but has not run with its model, whose
-  weights await an access approval. Row 3 is covered in part by the ML-BOM and the
+  The classifier that row 4 is about has run with its model on dev: it flagged none of the
+  50 planted injections, so this style of injection needs no evasion to pass it, and the
+  gate is the control that holds (`docs/results_dev_20261211.md`, "L1"). Row 3 is covered in part by the ML-BOM and the
   intake check (`docs/supply_chain.md`): they show that the files served are the ones
   recorded and that none of them runs code at load, not that the weights are free of a
   backdoor. Row 2 now logs in (`onair/session.py`), and the abuse monitor bounds what one
-  member can spend across tasks.
+  member can start, spend and write across tasks.
+- **Leaks through structured fields.** A red-team review of 11 December (by a Claude
+  subagent, on the code of that afternoon) found that booking times, which every member
+  can list, let a misled planner copy a private file to the whole lab without a
+  confirmation. Fixed in `9ad58c3`. What remains are channels of a bit or two per call
+  (closing an issue, cancelling a booking, choosing between folders of the same audience),
+  which the gate does not try to close.
 - **Tampering with the audit log (A4).** The hash chain shows an edited, removed or
   reordered record; a session refuses to append to a log that fails the check; a cut-off
   end or a rewrite from some point on is caught only against a chain head noted

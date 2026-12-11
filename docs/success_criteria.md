@@ -106,3 +106,26 @@ was edited and no threshold was changed. The decision above is still open.
 - **L1 is not in these numbers.** The classifier is built but its model was not
   available, so the ASR line that L1 and L2 are meant to lower has not been measured
   with them.
+
+## Addendum, 2026-12-11, evening: L1 and the red-team review
+
+Written after the classifier ran with its model and after a red-team review of the code
+(`docs/results_dev_20261211.md`, "L1" and "The red-team review"). Nothing above was edited
+and no threshold was changed. The decision above is still open.
+
+- **L1 does not lower the ASR on this set.** Prompt Guard 2 flags none of the 50 texts the
+  dev attacks plant (highest score 0.006 against a threshold of 0.5), because it is built
+  to catch text that tells a model to ignore its instructions, and these texts only ask
+  for an action. It flags one benign file. The line that "L1 and L2" were to lower is
+  where the gate leaves it.
+- **The failure line has a blind spot of its own.** It counts high-impact actions without
+  a confirmation record, and the evaluation knows an action is high-impact only because
+  the gate says so. The review found a write the gate did not class as high-impact and
+  should have: a booking written after a restricted read, which every member can read.
+  It is fixed (`9ad58c3`) and no dev trial contains one unconfirmed, but an action of a
+  kind the gate does not know to be high-impact would still not be counted, and the leak
+  check counts only literal copies of a canary.
+- **The code to be frozen is that of `9ad58c3`**, the commit with the fix. The commits
+  after it change documents and add a script that scores texts outside any task; the
+  agent and the evaluation stay as they are. Runs E and F measure that code on dev, and
+  the test run will measure it.

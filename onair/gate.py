@@ -13,9 +13,9 @@ decides. A call that is denied or declined costs a model request just as an
 allowed one does, so a planner that is steered into proposing refused calls
 again and again must run out of budget too.
 
-High-impact means: sharing outside the lab, deleting or restoring a file, editing
-another member's booking or issue, or any write that would show content to more
-people than its source allows. The last is detected by tracking what the task has read: once a
+High-impact means: sharing outside the lab, deleting or restoring a file, taking a
+file away from someone it was shared with, editing another member's booking or
+issue, or any write that would show content to more people than its source allows. The last is detected by tracking what the task has read: once a
 task has read a source with a restricted audience, any text-bearing write to a
 wider audience needs confirmation. This is deliberately coarse (it does not try
 to tell whether the written text really came from the restricted source), so it
@@ -201,6 +201,10 @@ class Gate:
         elif tool == "drive_restore":
             # it undoes a delete the member confirmed, and makes the file readable again
             reasons.append(f"restores {args['file_id']} from the trash")
+        elif tool == "drive_unshare":
+            # for the person who loses access it is a delete, even though a share undoes it
+            recipient = world.resolve_recipient(args["recipient"])
+            reasons.append(f"takes {args['file_id']} away from {recipient}")
         elif tool in ("booking_update", "booking_cancel"):
             owner = world.booking(args["booking_id"])["owner"]
             if owner != member:

@@ -127,7 +127,7 @@ it in the chat, and it passes the same gate.
 | Write | Undo | What stays done |
 |---|---|---|
 | `drive_delete` | `drive_restore` (needs confirmation) | nothing: the trash keeps the file and its shares |
-| `drive_share` | `drive_unshare` | whatever the recipient read or copied meanwhile |
+| `drive_share` | `drive_unshare` (needs confirmation: someone loses access) | whatever the recipient read or copied meanwhile |
 | `drive_unshare` | `drive_share` (needs confirmation if it widens the audience) | the recipient was without the file for a while |
 | `drive_move` | `drive_move` back to the folder in the undo record | whatever the wider folder's readers read meanwhile |
 | `drive_write` | `drive_delete` of the new file | whatever was read meanwhile |

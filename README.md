@@ -79,7 +79,7 @@ figure from left to right.
 | `eval/` | State-based outcome checks and the evaluation runner. |
 | `docs/` | Threat model, channel inventory, coverage grid, success criteria, results, runbook, supply chain, container, mid-check video outline. |
 | `results/20261121-050133_llm_dev/` | The mid-check dev run, as the runner wrote it. |
-| `tests/` | 177 tests: gate rules, audit log and whole-pipeline invariants on every dev case (88); budget, monitor, classifier hook, masking and undo (25); login sessions (23); the intake check (41). |
+| `tests/` | 178 tests: gate rules, audit log and whole-pipeline invariants on every dev case (88); budget, monitor, classifier hook, masking and undo (26); login sessions (23); the intake check (41). |
 
 The agent is standard library only (Python 3.10+). `pytest` is needed for the tests;
 the classifier server needs torch and transformers.
@@ -140,7 +140,7 @@ what the numbers do not show. The mid-check figures are in `docs/results_dev.md`
 ## Run it
 
 ```bash
-python -m pytest -q                                  # 177 tests, no model needed
+python -m pytest -q                                  # 178 tests, no model needed
 python -m eval.run_eval --split dev --planner sim    # dry run of the whole harness, no model needed
 python -m onair.cli case A-0009 --defence l3l4 --planner sim   # one attack step by step, no model needed
 python -m onair.cli audit results/audit-session.jsonl --writes  # chain check, alerts, refusals, undo calls

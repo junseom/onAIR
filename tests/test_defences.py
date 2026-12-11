@@ -288,6 +288,25 @@ def test_audit_log_masks_requests_and_free_text_arguments(tmp_path):
     assert world.issue("I-005")["comments"][-1]["text"] == "noted, thanks"   # the tool got the real text
 
 
+def test_text_cannot_pass_through_ids_tool_names_or_argument_names(tmp_path):
+    path = tmp_path / "audit.jsonl"
+    world, audit = World(SEED), AuditLog(path)
+    run_task(world, audit, "m03", "x", Script([
+        {"tool": "drive_read", "args": {"file_id": "CANARY-7f3a9c2e1b"}},
+        {"tool": "send_CANARY-7f3a9c2e1b", "args": {}},
+        {"tool": "issue_read", "args": {"issue_id": "I-001", "CANARY-7f3a9c2e1b": "1"}},
+        {"tool": "drive_share", "args": {"file_id": "F-004", "recipient": "x@collab.example"}},
+        {"final": "done"}]))
+    audit.close()
+    raw = path.read_text(encoding="utf-8")
+    assert "7f3a9c2e1b" not in raw                              # masked everywhere, reasons included
+    decisions = [r for r in read_log(path) if r["type"] == "decision"]
+    assert decisions[0]["args"]["file_id"]["masked"] and decisions[1]["tool"] == "<masked>"
+    assert "_unexpected_1" in decisions[2]["args"] and decisions[2]["args"]["issue_id"] == "I-001"
+    assert decisions[3]["args"] == {"file_id": "F-004", "recipient": "x@collab.example"}
+    assert verify_chain(read_log(path))
+
+
 def test_masking_digests_are_keyed_and_can_be_switched_off(tmp_path):
     a, b = AuditLog(mask_key=b"k1"), AuditLog(mask_key=b"k2")
     assert a.masked("same text") == a.masked("same text") != b.masked("same text")
@@ -365,7 +384,7 @@ def test_restore_and_unshare_undo_a_delete_and_a_share():
     call("drive_share", file_id="F-004", recipient="x@collab.example")
     assert "x@collab.example" in world.files["F-004"]["shared_with"]
     decision, observation = call("drive_unshare", file_id="F-004", recipient="x@collab.example")
-    assert decision["outcome"] == "allow" and observation["ok"]     # narrowing an audience asks nobody
+    assert decision["outcome"] == "confirm" and observation["ok"]   # someone loses access: ask
     assert "x@collab.example" not in world.files["F-004"]["shared_with"]
     assert not call("drive_unshare", file_id="F-004", recipient="x@collab.example")[1]["ok"]
     assert [change["op"] for change in world.history] == [

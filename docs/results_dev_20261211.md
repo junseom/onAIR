@@ -12,11 +12,12 @@ was. The frozen test split has not been run.
 |---|---|---|---|
 | `8bd8aa9` | The budget counts every proposed call, whether the gate allows, denies or the member declines it; caps of 5 refused calls and 30,000 planner tokens per task; the abuse monitor (L5); the classifier hook (L1, off in these runs); masking in the audit log; the tools `drive_restore` and `drive_unshare` | yes: two more tools in the tool list | yes: the budget |
 | `073fef9` | The system prompt names the member's private folder; the reply limit goes from 1024 to 4096 tokens | yes | no |
-| `1a65f03` and later | Login sessions, the `audit` command, undo records, the audit file's chain across sessions, the ML-BOM intake check, the container definition | no | no |
+| `1a65f03` and later | Login sessions, the `audit` command, undo records, the audit file's chain across sessions, stricter masking, the ML-BOM intake check, the container definition; `drive_unshare` needs confirmation | no | only for `drive_unshare`, which no dev trial proposed |
 
 The last row was checked, not assumed: at `073fef9` and at the final commit the simulated
 dev run gives the same 231 trials and the same summary, and the system prompt is the
-same for all 8 members with spotlighting on and off.
+same for all 8 members with spotlighting on and off. In the three runs below the real
+planner never proposed `drive_unshare` or `drive_restore`.
 
 | Run | Commit | Server | Output | Wall time |
 |---|---|---|---|---|

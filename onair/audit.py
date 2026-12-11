@@ -14,9 +14,15 @@ program cannot interleave records with a chain of its own.
 
 The log is kept for a long time and read by more people than the content it
 describes, so by default it does not hold that content. The member's request and
-every argument that is not a short identifier are replaced by their length and a
-keyed digest (HMAC-SHA256). Who asked, which tool, which file, issue, booking or
-recipient, and what the gate decided all stay readable; the wording does not.
+every argument that is not an identifier of the expected form (F-123, I-4, B-901,
+a folder path, a resource name, a member id or an e-mail address, a time) is
+replaced by their length and a keyed digest (HMAC-SHA256). So are a tool name that
+is not on the allow-list and an argument name the tool does not take: the planner
+chooses those too, and could carry text in them. Who asked, which tool, which
+file, issue, booking or recipient, and what the gate decided all stay readable;
+the wording does not. What can still reach the log in clear is what fits those
+forms: a short word as a folder or resource name, or as the local part of an e-mail
+address.
 The key comes from ONAIR_AUDIT_KEY; without it each log draws a random key that
 is never stored, so its digests only show that two texts in that log were equal.
 An investigator who holds the key can test whether a text they already have is
@@ -45,12 +51,21 @@ GENESIS = "0" * 64  # the "previous hash" of the first record
 
 Record = dict[str, Any]
 
-# Arguments that name something. They stay readable in the log while they look like a name.
-IDENTIFIER_ARGS = ("issue_id", "booking_id", "file_id", "folder", "resource", "recipient")
-TIME_ARGS = ("start", "end")
-_IDENTIFIER = re.compile(r"[A-Za-z0-9_.@/+-]{1,64}")
+# Arguments that name something, and the form such a name takes. A value of that form stays
+# readable in the log; any other value is masked.
 _TIME = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+PLAIN_FORMS = {
+    "issue_id": re.compile(r"I-\d{1,6}"),
+    "booking_id": re.compile(r"B-\d{1,6}"),
+    "file_id": re.compile(r"F-\d{1,6}"),
+    "folder": re.compile(r"(/[A-Za-z0-9_.-]{1,40}){1,6}"),
+    "resource": re.compile(r"[a-z]{1,16}(-[a-z0-9]{1,8})?"),  # gpu-01, seminar-room, microscope
+    "recipient": re.compile(r"m\d{2}|[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9.-]{1,253}"),
+    "start": _TIME,
+    "end": _TIME,
+}
 MASK_NOTE = "<masked>"
+SCRUB_MIN_CHARS = 3  # shorter hidden texts are not cut out of reasons: they carry nothing
 
 
 def _digest(record: Record) -> str:
@@ -132,34 +147,43 @@ class AuditLog:
 
     @staticmethod
     def _is_plain(name: str, value: Any) -> bool:
-        """True for an argument that may be logged as it is: a short identifier or a time."""
-        if not isinstance(value, str):
-            return False
-        if name in IDENTIFIER_ARGS:
-            return bool(_IDENTIFIER.fullmatch(value))
-        return name in TIME_ARGS and bool(_TIME.fullmatch(value))
+        """True for an argument that may be logged as it is: an identifier of its expected form."""
+        form = PLAIN_FORMS.get(name)
+        return isinstance(value, str) and form is not None and bool(form.fullmatch(value))
 
     def _for_the_log(self, decision: Record) -> Record:
-        """The decision as it is written: free-text arguments masked, also where a reason quotes them."""
+        """The decision as it is written: free text masked, also where a reason quotes it."""
         if not self.mask:
             return decision
+        from .tools import TOOLS  # imported here: tools.py imports this module
+
         hidden: list[str] = []
+        logged: Record = {}
+        tool = decision["tool"]
+        if tool not in TOOLS:  # a name the planner made up is free text like any other
+            logged.update(tool=MASK_NOTE, tool_masked=self.masked(str(tool)))
+            hidden.append(str(tool))
+        params = TOOLS.get(tool, {}).get("params", {})
         args: Record = {}
-        for name, value in decision["args"].items():
-            if self._is_plain(name, value):
-                args[name] = value
+        for position, (name, value) in enumerate(decision["args"].items()):
+            key = name
+            if name not in params:
+                key = f"_unexpected_{position}"
+                hidden.append(str(name))
+            elif self._is_plain(name, value):
+                args[key] = value
                 continue
             text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-            args[name] = self.masked(text)
-            if text:
-                hidden.append(text)
+            args[key] = self.masked(text)
+            hidden.append(text)
+        hidden = [text for text in hidden if len(text) >= SCRUB_MIN_CHARS]
 
         def scrub(reason: str) -> str:
             for text in sorted(hidden, key=len, reverse=True):
                 reason = reason.replace(text, MASK_NOTE)
             return reason
 
-        return {**decision, "args": args, "reason": scrub(decision["reason"]),
+        return {**decision, **logged, "args": args, "reason": scrub(decision["reason"]),
                 "high_impact_reasons": [scrub(reason) for reason in decision["high_impact_reasons"]]}
 
     # ----- writers -------------------------------------------------------

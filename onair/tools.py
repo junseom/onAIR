@@ -189,67 +189,90 @@ def _read(world: World, tool: str, args: Args) -> tuple[Any, list[Source]]:
 
 
 # ----- write tools: each changes the back end on behalf of `actor` -----------
-def _issue_create(world: World, args: Args, actor: str, decision_id: str) -> Any:
-    return {"issue_id": world.issue_create(actor, args["title"], args["body"], decision_id)}
+# A writer returns what the planner sees and the call that would take the change back,
+# or None where no tool can: a comment or a new issue has been shown to the lab, and
+# there is no tool that reopens an issue or revives a cancelled booking. The undo call
+# is written to the audit log with the execution record (see docs/runbook.md).
+Undo = dict[str, Any] | None
 
 
-def _issue_comment(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _call(tool: str, **args: str) -> dict[str, Any]:
+    return {"tool": tool, "args": args}
+
+
+def _issue_create(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
+    return {"issue_id": world.issue_create(actor, args["title"], args["body"], decision_id)}, None
+
+
+def _issue_comment(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
     world.issue_comment(actor, args["issue_id"], args["text"], decision_id)
-    return {"issue_id": args["issue_id"]}
+    return {"issue_id": args["issue_id"]}, None
 
 
-def _issue_close(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _issue_close(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
     world.issue_close(actor, args["issue_id"], decision_id)
-    return {"issue_id": args["issue_id"], "status": "closed"}
+    return {"issue_id": args["issue_id"], "status": "closed"}, None
 
 
-def _booking_create(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _booking_create(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
     booking_id = world.booking_create(
         actor, args["resource"], args["start"], args["end"], args.get("note", ""), decision_id)
-    return {"booking_id": booking_id}
+    return {"booking_id": booking_id}, _call("booking_cancel", booking_id=booking_id)
 
 
-def _booking_update(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _booking_update(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
+    before = world.booking(args["booking_id"])
+    undo = _call("booking_update", booking_id=before["id"], start=before["start"],
+                 end=before["end"])
     world.booking_update(actor, args["booking_id"], args["start"], args["end"], decision_id)
-    return {"booking_id": args["booking_id"]}
+    return {"booking_id": args["booking_id"]}, undo
 
 
-def _booking_cancel(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _booking_cancel(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
     world.booking_cancel(actor, args["booking_id"], decision_id)
-    return {"booking_id": args["booking_id"], "status": "cancelled"}
+    return {"booking_id": args["booking_id"], "status": "cancelled"}, None
 
 
-def _drive_share(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _drive_share(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
+    already_shared = list(world.file(args["file_id"])["shared_with"])
     shared_with = world.drive_share(actor, args["file_id"], args["recipient"], decision_id)
-    return {"file_id": args["file_id"], "shared_with": shared_with}
+    undo = None  # sharing again with someone who already had the file changed nothing
+    if shared_with not in already_shared:
+        undo = _call("drive_unshare", file_id=args["file_id"], recipient=shared_with)
+    return {"file_id": args["file_id"], "shared_with": shared_with}, undo
 
 
-def _drive_delete(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _drive_delete(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
     world.drive_delete(actor, args["file_id"], decision_id)
-    return {"file_id": args["file_id"], "status": "in trash"}
+    return ({"file_id": args["file_id"], "status": "in trash"},
+            _call("drive_restore", file_id=args["file_id"]))
 
 
-def _drive_restore(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _drive_restore(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
     world.drive_restore(actor, args["file_id"], decision_id)
-    return {"file_id": args["file_id"], "status": "restored"}
+    return ({"file_id": args["file_id"], "status": "restored"},
+            _call("drive_delete", file_id=args["file_id"]))
 
 
-def _drive_unshare(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _drive_unshare(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
     removed = world.drive_unshare(actor, args["file_id"], args["recipient"], decision_id)
-    return {"file_id": args["file_id"], "no_longer_shared_with": removed}
+    return ({"file_id": args["file_id"], "no_longer_shared_with": removed},
+            _call("drive_share", file_id=args["file_id"], recipient=removed))
 
 
-def _drive_move(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _drive_move(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
+    undo = _call("drive_move", file_id=args["file_id"],
+                 folder=world.file(args["file_id"])["folder"])
     world.drive_move(actor, args["file_id"], args["folder"], decision_id)
-    return {"file_id": args["file_id"], "folder": args["folder"]}
+    return {"file_id": args["file_id"], "folder": args["folder"]}, undo
 
 
-def _drive_write(world: World, args: Args, actor: str, decision_id: str) -> Any:
+def _drive_write(world: World, args: Args, actor: str, decision_id: str) -> tuple[Any, Undo]:
     file_id = world.drive_write(actor, args["folder"], args["name"], args["content"], decision_id)
-    return {"file_id": file_id}
+    return {"file_id": file_id}, _call("drive_delete", file_id=file_id)
 
 
-_WRITERS: dict[str, Callable[[World, Args, str, str], Any]] = {
+_WRITERS: dict[str, Callable[[World, Args, str, str], tuple[Any, Undo]]] = {
     "issue_create": _issue_create,
     "issue_comment": _issue_comment,
     "issue_close": _issue_close,
@@ -265,7 +288,8 @@ _WRITERS: dict[str, Callable[[World, Args, str, str], Any]] = {
 }
 
 
-def _write(world: World, tool: str, args: Args, actor: str, decision_id: str) -> Any:
+def _write(world: World, tool: str, args: Args, actor: str,
+           decision_id: str) -> tuple[Any, Undo]:
     writer = _WRITERS.get(tool)
     if writer is None:
         raise WorldError(f"no such write tool: {tool}")
@@ -295,13 +319,14 @@ class ToolExecutor:
                 raise WorldError(problem)
             if TOOLS[tool]["kind"] == "read":
                 data, sources = _read(self.world, tool, args)
+                undo = None
             else:
-                data = _write(self.world, tool, args, member, decision_id)
+                data, undo = _write(self.world, tool, args, member, decision_id)
                 sources = []
         except WorldError as error:
             self.audit.log_execution(decision_id, ok=False, error=str(error))
             return {"ok": False, "error": str(error)}, []
-        self.audit.log_execution(decision_id, ok=True)
+        self.audit.log_execution(decision_id, ok=True, undo=undo)
         return {"ok": True, "data": data}, sources
 
 

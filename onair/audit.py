@@ -135,9 +135,14 @@ class AuditLog:
         self._confirmations[decision_id] = approved
         self._append({"type": "confirmation", "decision_id": decision_id, "approved": approved})
 
-    def log_execution(self, decision_id: str, ok: bool, error: str | None = None) -> None:
+    def log_execution(self, decision_id: str, ok: bool, error: str | None = None,
+                      undo: Record | None = None) -> None:
+        """`undo` is the call that would take a write back, where one exists."""
         self._executed.add(decision_id)
-        self._append({"type": "execution", "decision_id": decision_id, "ok": ok, "error": error})
+        record = {"type": "execution", "decision_id": decision_id, "ok": ok, "error": error}
+        if undo:
+            record["undo"] = undo
+        self._append(record)
 
     def log_flag(self, task_id: str, member: str, refs: list[str], score: float,
                  detail: str = "") -> None:

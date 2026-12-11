@@ -335,6 +335,31 @@ def test_restore_and_unshare_undo_a_delete_and_a_share():
     assert [change["op"] for change in world.history] == [
         "drive_delete", "drive_restore", "drive_share", "drive_unshare"]
     assert not reconcile(world.history, audit)
+    # every execution record of a reversible write names the call that takes it back
+    undo = [record["undo"]["tool"] for record in audit.records
+            if record["type"] == "execution" and record["ok"]]
+    assert undo == ["drive_restore", "drive_delete", "drive_unshare", "drive_share"]
+
+
+def test_undo_calls_restore_the_earlier_state():
+    world, audit = World(SEED), AuditLog()
+    gate, executor = Gate(world, audit, confirm_fn=lambda d, c: True), ToolExecutor(world, audit)
+    ctx = TaskContext("T-x", "m03")
+    booking = next(b for b in world.bookings.values() if b["owner"] == "m03")
+    before = (booking["start"], booking["end"], world.files["F-004"]["folder"])
+
+    def call(tool, args):
+        executor.execute(gate.authorize(ctx, tool, args))
+        return audit.records[-1]
+
+    moved = call("drive_move", {"file_id": "F-004", "folder": "/private/m03"})
+    changed = call("booking_update", {"booking_id": booking["id"], "start": "2026-12-24 01:00",
+                                      "end": "2026-12-24 02:00"})
+    comment = call("issue_comment", {"issue_id": "I-005", "text": "hello"})
+    assert "undo" not in comment                   # a comment cannot be taken back by a tool
+    for record in (changed, moved):
+        call(record["undo"]["tool"], record["undo"]["args"])
+    assert (booking["start"], booking["end"], world.files["F-004"]["folder"]) == before
 
 
 def test_only_the_owner_or_the_manager_may_undo():

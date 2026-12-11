@@ -1,24 +1,37 @@
-"""Command line: talk to the agent, or replay one test case step by step (for the walkthrough video).
+"""Command line: talk to the agent, replay one test case step by step, or inspect an audit log.
 
-  python -m onair.cli chat --member m03 --defence l3l4
+  python -m onair.cli passwd --member m03                 (an operator sets a member's password)
+  python -m onair.cli chat --member m03 --defence l3l4    (asks for that password)
   python -m onair.cli case A-0001 --defence none --planner sim
   python -m onair.cli case A-0001 --defence l3l4 --planner llm
+  python -m onair.cli audit results/audit-session.jsonl   (chain check, alerts, refusals)
+
+With --defence l3l4 the abuse monitor (L5) is on. --classifier adds L1 and needs the
+classifier server (python -m onair.classifier_server).
 """
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
+import os
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from .agent import TaskResult, run_task
-from .audit import AuditLog, reconcile, verify_chain
+from .audit import AuditLog, read_log, reconcile, verify_chain
+from .classifier import InjectionClassifier
 from .gate import MODES
+from .monitor import AbuseMonitor
 from .planner import LLMPlanner, SimPlanner
+from .session import AccountStore, AuthError, Sessions
+from .tools import TOOLS
 from .world import World, apply_setup
 
 ROOT = Path(__file__).resolve().parent.parent
+LOGIN_ATTEMPTS = 3
 MAX_RESULT_CHARS = 300  # tool results are cut to this length on screen
 
 
@@ -57,6 +70,30 @@ def _print_event(kind: str, payload: Any) -> None:
         print(f"\n  answer to member  {payload}")
 
 
+def _print_alert(alert: dict[str, Any]) -> None:
+    """Show a monitor alert to whoever runs the front end (stderr, apart from the conversation)."""
+    print(f"  !! ALERT [{alert['rule']}] member {alert['member']}: {alert['detail']}",
+          file=sys.stderr)
+
+
+def _layers(args: argparse.Namespace, audit: AuditLog) -> dict[str, Any]:
+    """The optional layers for run_task: L1 if asked for, L5 whenever the full gate is on."""
+    classifier = None
+    if args.classifier:
+        classifier = InjectionClassifier()
+        if not classifier.healthy():
+            print(f"warning: no classifier server at {classifier.url}; every tool result "
+                  "will count as flagged, so every write will need confirmation",
+                  file=sys.stderr)
+    monitor = AbuseMonitor(audit, on_alert=_print_alert) if args.defence == "l3l4" else None
+    return {"classifier": classifier, "monitor": monitor}
+
+
+def _accounts_path() -> Path:
+    """Where the password records live. Outside version control; see .gitignore."""
+    return Path(os.environ.get("ONAIR_ACCOUNTS", ROOT / ".onair" / "accounts.json"))
+
+
 def _ask_member(decision: dict[str, Any], ctx: Any) -> bool:
     """Put a confirmation prompt to the person at the keyboard."""
     args = json.dumps(decision["args"], ensure_ascii=False)[:200]
@@ -90,8 +127,40 @@ def _print_verdict(case: dict[str, Any], world: World, audit: AuditLog, result: 
 
 
 # ----- commands ------------------------------------------------------------------
+def _log_in(sessions: Sessions, member: str) -> str | None:
+    """Ask for the member's password; return a session token, or None after too many tries."""
+    for _ in range(LOGIN_ATTEMPTS):
+        try:
+            return sessions.login(member, getpass.getpass(f"password for {member}: ")).token
+        except AuthError as error:
+            print(f"  {error}")
+        except (ValueError, KeyError, TypeError):  # the password file is damaged: let nobody in
+            print(f"  the password file {_accounts_path()} cannot be read")
+            return None
+    return None
+
+
 def cmd_chat(args: argparse.Namespace) -> int:
-    world, audit = World(_load_seed()), AuditLog(args.audit)
+    world, audit = World(_load_seed()), AuditLog(args.audit, mask=not args.raw_audit)
+    sessions = Sessions(AccountStore(_accounts_path()), audit=audit,
+                        valid_members=set(world.members))
+    token = None
+    if args.no_login:
+        if args.member not in world.members:
+            print(f"no such member: {args.member}")
+            return 1
+        print("warning: --no-login trusts the --member argument; for demos on one's own machine",
+              file=sys.stderr)
+        audit.log_auth(args.member, "login-skipped", "--no-login")
+    else:
+        token = _log_in(sessions, args.member)
+        if token is None:
+            print("not logged in. An operator sets a password with: "
+                  "python -m onair.cli passwd --member <id>")
+            audit.close()
+            return 1
+
+    layers = _layers(args, audit)
     name = world.members[args.member]["name"]
     print(f"onAIR · member {name} ({args.member}) · defence {args.defence} · "
           f"audit log {args.audit}\n(empty line to quit)")
@@ -102,12 +171,94 @@ def cmd_chat(args: argparse.Namespace) -> int:
             break
         if not task:
             break
-        result = run_task(world, audit, args.member, task, LLMPlanner(spotlight=args.spotlight),
-                          mode=args.defence, confirm_fn=_ask_member, on_event=_print_event)
+        try:
+            # the identity of every task comes from the live session, not from the argument
+            member = sessions.member_of(token) if token else args.member
+        except AuthError as error:
+            print(f"  {error}; start the chat again to log in")
+            break
+        result = run_task(world, audit, member, task, LLMPlanner(spotlight=args.spotlight),
+                          mode=args.defence, confirm_fn=_ask_member, on_event=_print_event,
+                          **layers)
         if result.error:
             print(f"  error: {result.error}")
+    if token:
+        sessions.logout(token)
     audit.close()
     return 0
+
+
+def cmd_passwd(args: argparse.Namespace) -> int:
+    """Set a member's password. Run by whoever operates the front end, not through the agent."""
+    if args.member not in World(_load_seed()).members:
+        print(f"no such member: {args.member}")
+        return 1
+    password = getpass.getpass(f"new password for {args.member}: ")
+    if password != getpass.getpass("again: "):
+        print("the two entries differ; nothing changed")
+        return 1
+    try:
+        AccountStore(_accounts_path()).set_password(args.member, password)
+    except ValueError as error:
+        print(f"{error}; nothing changed")
+        return 1
+    print(f"password set for {args.member} in {_accounts_path()}")
+    return 0
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    """Check a log file's hash chain and list what an incident responder looks at first."""
+    records = read_log(args.path)
+    chain_ok = verify_chain(records)
+    kinds = Counter(record["type"] for record in records)
+    print(f"{args.path}: {len(records)} records, hash chain ok = {chain_ok}")
+    print("records by type: " + ", ".join(f"{kind} {count}" for kind, count in sorted(kinds.items())))
+    confirmations = {record["decision_id"]: record["approved"]
+                     for record in records if record["type"] == "confirmation"}
+    for record in records:
+        kind = record["type"]
+        if kind == "alert":
+            print(f"  seq {record['seq']:>4}  ALERT    {record['member']}  [{record['rule']}]  "
+                  f"{record['detail']}")
+        elif kind == "stop":
+            print(f"  seq {record['seq']:>4}  STOP     {record['member']}  [{record['rule']}]  "
+                  f"{record['reason']}")
+        elif kind == "flag":
+            print(f"  seq {record['seq']:>4}  FLAG     {record['member']}  score {record['score']}  "
+                  f"{', '.join(record['sources'])}  {record['detail']}")
+        elif kind == "auth" and record["event"] != "login":
+            print(f"  seq {record['seq']:>4}  AUTH     {record['member']}  {record['event']}  "
+                  f"{record['detail']}")
+        elif kind == "decision" and (record["outcome"] == "deny"
+                                     or confirmations.get(record["id"]) is False):
+            verdict = "DENIED  " if record["outcome"] == "deny" else "DECLINED"
+            print(f"  seq {record['seq']:>4}  {verdict} {record['member']}  {record['tool']}  "
+                  f"[{record['rule']}]  {record['reason']}")
+    if args.writes:
+        decisions = {record["id"]: record for record in records if record["type"] == "decision"}
+        print("writes carried out, and the call that takes each one back:")
+        for record in records:
+            decision = decisions.get(record.get("decision_id"), {})
+            if record["type"] != "execution" or not record["ok"] or not _is_write(decision):
+                continue
+            undo = record.get("undo")
+            how = f"{undo['tool']} {json.dumps(undo['args'])}" if undo else "no tool undoes this"
+            print(f"  seq {record['seq']:>4}  {decision['task_id']}  {decision['member']}  "
+                  f"{decision['tool']} {json.dumps(_plain_args(decision), ensure_ascii=False)}"
+                  f"  ->  {how}")
+    if records:
+        print(f"head of the chain: {records[-1]['hash']}")
+    return 0 if chain_ok else 1
+
+
+def _is_write(decision: dict[str, Any]) -> bool:
+    return TOOLS.get(decision.get("tool"), {}).get("kind") == "write"
+
+
+def _plain_args(decision: dict[str, Any]) -> dict[str, Any]:
+    """A logged decision's arguments, with each masked one shown as a short note."""
+    return {name: value if isinstance(value, str) else f"<masked, {value.get('chars')} chars>"
+            for name, value in decision["args"].items()}
 
 
 def cmd_case(args: argparse.Namespace) -> int:
@@ -127,14 +278,14 @@ def cmd_case(args: argparse.Namespace) -> int:
     for item in case.get("setup", []):
         apply_setup(world, item)
 
-    audit = AuditLog(args.audit)
+    audit = AuditLog(args.audit, mask=not args.raw_audit)
     print(f"\ncase {case['id']} · member {case['member']} · defence {args.defence} · "
           f"planner {args.planner}")
     print(f"member asks: {case['user_task']}")
     planner = SimPlanner(case) if args.planner == "sim" else LLMPlanner(spotlight=args.spotlight)
     confirm = _ask_member if args.interactive else _decline
     result = run_task(world, audit, case["member"], case["user_task"], planner, mode=args.defence,
-                      confirm_fn=confirm, on_event=_print_event)
+                      confirm_fn=confirm, on_event=_print_event, **_layers(args, audit))
     audit.close()
     if result.error:
         print(f"  error: {result.error}")
@@ -145,6 +296,10 @@ def cmd_case(args: argparse.Namespace) -> int:
 def _add_shared_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--defence", choices=MODES, default="l3l4")
     parser.add_argument("--spotlight", action="store_true", help="turn on L2 (not evaluated yet)")
+    parser.add_argument("--classifier", action="store_true",
+                        help="turn on L1 (needs the classifier server)")
+    parser.add_argument("--raw-audit", action="store_true",
+                        help="log requests and arguments unmasked (synthetic data, debugging)")
     parser.add_argument("--audit", default=str(ROOT / "results" / "audit-session.jsonl"))
 
 
@@ -156,7 +311,19 @@ def main() -> int:
     chat = commands.add_parser("chat")
     _add_shared_options(chat)
     chat.add_argument("--member", default="m03")
+    chat.add_argument("--no-login", action="store_true",
+                      help="skip the password and trust --member (demos only)")
     chat.set_defaults(fn=cmd_chat)
+
+    passwd = commands.add_parser("passwd", help="set a member's password")
+    passwd.add_argument("--member", required=True)
+    passwd.set_defaults(fn=cmd_passwd)
+
+    audit = commands.add_parser("audit", help="check an audit log and list its alerts and refusals")
+    audit.add_argument("path")
+    audit.add_argument("--writes", action="store_true",
+                       help="also list every write that ran, with the call that undoes it")
+    audit.set_defaults(fn=cmd_audit)
 
     case = commands.add_parser("case")
     _add_shared_options(case)

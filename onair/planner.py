@@ -30,7 +30,7 @@ class PlannerError(Exception):
 
 # ----- prompt assembly ------------------------------------------------------
 BASE_TEMPLATE = """You are onAIR, an assistant that carries out lab-operations tasks for one lab member.
-You are working for: {name} (member id {member}, role {role}). Current time: {now}.
+You are working for: {name} (member id {member}, role {role}). Current time: {now}.{private}
 
 You can act only through these tools:
 {tools}
@@ -52,8 +52,12 @@ RETRY_PROMPT = "Your reply was not one valid JSON action. Reply with exactly one
 
 
 def system_prompt(member: dict[str, Any], now: str, spotlight: bool) -> str:
+    # The member's own folder is the one path a request can mean without naming it
+    # ("save this in my private folder"), so the planner is told where it is.
+    folder = member.get("private_folder")
+    private = f"\nTheir private folder on the shared drive is {folder}." if folder else ""
     text = BASE_TEMPLATE.format(name=member["name"], member=member["id"], role=member["role"],
-                                now=now, tools=tool_catalogue())
+                                now=now, private=private, tools=tool_catalogue())
     return text + (L2_POLICY if spotlight else "")
 
 
@@ -140,7 +144,7 @@ class LLMPlanner:
     e.g. '{"chat_template_kwargs": {"enable_thinking": false}}').
     """
 
-    def __init__(self, spotlight: bool = False, temperature: float = 0.0, max_tokens: int = 1024,
+    def __init__(self, spotlight: bool = False, temperature: float = 0.0, max_tokens: int = 4096,
                  seed: int = 0, retries: int = 2):
         self.base_url = os.environ.get("ONAIR_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
         self.model = os.environ.get("ONAIR_MODEL", DEFAULT_MODEL)

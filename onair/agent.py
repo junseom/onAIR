@@ -134,7 +134,8 @@ def run_task(world: World, audit: AuditLog, member: str, task_text: str, planner
     if refusal:
         return stop(refusal[0], refusal[1], RATE_LIMIT_MESSAGE)
 
-    planner.begin(world.members[member], world.now, task_text)
+    profile = {**world.members[member], "private_folder": world.private_folder(member)}
+    planner.begin(profile, world.now, task_text)
     tokens_before_task = _tokens_used(planner)
     observation: dict[str, Any] | None = None  # the planner's first step sees no tool result
     for _ in range(HARD_STEP_CEILING):

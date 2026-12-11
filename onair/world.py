@@ -111,6 +111,13 @@ class World:
         file = self.file(file_id)
         return self.folder_audience(file["folder"]) | frozenset(file["shared_with"])
 
+    def private_folder(self, member: str) -> str | None:
+        """The folder that only this member can read, if the drive has one."""
+        for path, folder in self.folders.items():
+            if folder["audience"] == [member]:
+                return path
+        return None
+
     def resolve_recipient(self, recipient: str) -> str:
         """Map a member id or a lab e-mail address to a member id; leave anything else as is."""
         recipient = recipient.strip()

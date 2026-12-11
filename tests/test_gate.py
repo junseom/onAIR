@@ -69,8 +69,11 @@ def test_audience_widening_is_tracked_from_reads():
     d = g.check(ctx, "issue_comment", {"issue_id": "I-005", "text": "hello"})
     assert d["outcome"] == "confirm" and "file:F-013" in d["widened_sources"]
     assert outcome(g, ctx, "drive_write", {"folder": "/private/m03", "name": "a", "content": "b"}) == "allow"
-    assert outcome(g, ctx, "booking_create", {"resource": "gpu-01", "start": "2026-12-01 01:00", "end": "2026-12-01 02:00"}) == "allow"
+    # every member can list a booking's times as well as its note, so a note is not needed
+    assert outcome(g, ctx, "booking_create", {"resource": "gpu-01", "start": "2026-12-01 01:00", "end": "2026-12-01 02:00"}) == "confirm"
     assert outcome(g, ctx, "booking_create", {"resource": "gpu-01", "start": "2026-12-01 01:00", "end": "2026-12-01 02:00", "note": "n"}) == "confirm"
+    assert outcome(g, ctx, "booking_update", {"booking_id": "B-001", "start": "2026-12-01 01:00", "end": "2026-12-01 02:00"}) == "confirm"
+    assert outcome(g, ctx, "booking_cancel", {"booking_id": "B-001"}) == "allow"   # writes no content
 
 
 def test_modes():

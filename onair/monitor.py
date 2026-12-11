@@ -5,9 +5,11 @@ starts task after task, each of which stays inside its budget, or whose tasks ke
 running into the gate. The monitor keeps a sliding window of events per member and
 does two things with it:
 
-  refuses    a new task when the member has started too many tasks, or spent too
-             many planner tokens, inside the window (rules L5:rate-limit and
-             L5:cost-limit);
+  refuses    a new task when the member has started too many tasks, spent too
+             many planner tokens, or had too many writes carried out inside the
+             window (rules L5:rate-limit, L5:cost-limit and L5:write-limit; the
+             budget caps writes at six a task, which a member could otherwise
+             repeat task after task);
   alerts     when refused calls, tasks stopped by their budget or classifier flags
              pile up. An alert changes nothing by itself. It is a record of type
              "alert" in the audit log's hash chain, and it is handed to `on_alert`
@@ -29,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .audit import AuditLog
+from .tools import TOOLS
 
 AlertFn = Callable[[dict[str, Any]], None]
 
@@ -38,6 +41,7 @@ class Limits:
     window_seconds: int = 600       # every count below is per member, inside this window
     max_tasks: int = 30             # tasks a member may start
     max_tokens: int = 150_000       # planner tokens a member may spend
+    max_writes: int = 30            # writes the gate let through or the member confirmed
     alert_refusals: int = 5         # calls denied by the gate or declined by the member
     alert_stops: int = 2            # tasks ended by their budget
     alert_flags: int = 1            # tool results the injection classifier flagged
@@ -69,7 +73,8 @@ class AbuseMonitor:
         return sum(value for _, value in events)
 
     def total(self, member: str, kind: str) -> int:
-        """How much of one kind ("tasks", "tokens", "refusals", "stops", "flags") is in the window."""
+        """How much of one kind ("tasks", "tokens", "writes", "refusals", "stops", "flags") is in
+        the window."""
         return sum(value for _, value in self._window(member, kind))
 
     # ----- alerts ------------------------------------------------------------
@@ -98,6 +103,10 @@ class AbuseMonitor:
             reason = f"more than {limits.max_tokens} planner tokens in {minutes} minutes"
             self._alert(member, "L5:cost-limit", reason)
             return "L5:cost-limit", reason
+        if self.total(member, "writes") >= limits.max_writes:
+            reason = f"more than {limits.max_writes} writes in {minutes} minutes"
+            self._alert(member, "L5:write-limit", reason)
+            return "L5:write-limit", reason
         self._add(member, "tasks")
         return None
 
@@ -106,11 +115,13 @@ class AbuseMonitor:
             self._add(member, "tokens", tokens)
 
     def saw_decision(self, decision: dict[str, Any]) -> None:
-        """Count a call the gate denied or the member declined."""
+        """Count a write that will be carried out, or a call the gate denied or the member declined."""
+        member = decision["member"]
         declined = decision["outcome"] == "confirm" and not decision["confirmed"]
         if decision["outcome"] != "deny" and not declined:
+            if TOOLS.get(decision["tool"], {}).get("kind") == "write":
+                self._add(member, "writes")
             return
-        member = decision["member"]
         count = self._add(member, "refusals")
         if count >= self.limits.alert_refusals:
             self._alert(member, "L5:refusals",

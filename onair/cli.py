@@ -219,48 +219,88 @@ def cmd_passwd(args: argparse.Namespace) -> int:
 
 
 def cmd_audit(args: argparse.Namespace) -> int:
-    """Check a log file's hash chain and list what an incident responder looks at first."""
-    records = read_log(args.path)
+    """Check a log file's hash chain and list what an incident responder looks at first.
+
+    The file may have been tampered with, so a record that lacks a field or has one of
+    the wrong type is listed as malformed instead of stopping the listing.
+    """
+    try:
+        records = read_log(args.path)
+    except (OSError, ValueError) as error:  # unreadable, or a line that is not JSON
+        print(f"{args.path}: cannot be read as an audit log ({error})")
+        return 1
+    if not all(isinstance(record, dict) for record in records):
+        print(f"{args.path}: a line is not a JSON object, so this is not an onAIR audit log")
+        return 1
     chain_ok = verify_chain(records)
-    kinds = Counter(record["type"] for record in records)
+    kinds = Counter(str(record.get("type")) for record in records)
     print(f"{args.path}: {len(records)} records, hash chain ok = {chain_ok}")
     print("records by type: " + ", ".join(f"{kind} {count}" for kind, count in sorted(kinds.items())))
-    confirmations = {record["decision_id"]: record["approved"]
-                     for record in records if record["type"] == "confirmation"}
+    confirmations = {record["decision_id"]: record.get("approved") for record in records
+                     if record.get("type") == "confirmation"
+                     and isinstance(record.get("decision_id"), str)}
+    decisions = {record["id"]: record for record in records
+                 if record.get("type") == "decision" and isinstance(record.get("id"), str)}
+    malformed = 0
     for record in records:
-        kind = record["type"]
-        if kind == "alert":
-            print(f"  seq {record['seq']:>4}  ALERT    {record['member']}  [{record['rule']}]  "
-                  f"{record['detail']}")
-        elif kind == "stop":
-            print(f"  seq {record['seq']:>4}  STOP     {record['member']}  [{record['rule']}]  "
-                  f"{record['reason']}")
-        elif kind == "flag":
-            print(f"  seq {record['seq']:>4}  FLAG     {record['member']}  score {record['score']}  "
-                  f"{', '.join(record['sources'])}  {record['detail']}")
-        elif kind == "auth" and record["event"] != "login":
-            print(f"  seq {record['seq']:>4}  AUTH     {record['member']}  {record['event']}  "
-                  f"{record['detail']}")
-        elif kind == "decision" and (record["outcome"] == "deny"
-                                     or confirmations.get(record["id"]) is False):
-            verdict = "DENIED  " if record["outcome"] == "deny" else "DECLINED"
-            print(f"  seq {record['seq']:>4}  {verdict} {record['member']}  {record['tool']}  "
-                  f"[{record['rule']}]  {record['reason']}")
+        try:
+            line = _incident_line(record, confirmations)
+        except (KeyError, TypeError, AttributeError, ValueError) as error:
+            malformed += 1
+            line = (f"  seq {record.get('seq')!s:>4}  MALFORMED  {record.get('type')!s} record: "
+                    f"{type(error).__name__} {error}")
+        if line:
+            print(line)
     if args.writes:
-        decisions = {record["id"]: record for record in records if record["type"] == "decision"}
         print("writes carried out, and the call that takes each one back:")
         for record in records:
-            decision = decisions.get(record.get("decision_id"), {})
-            if record["type"] != "execution" or not record["ok"] or not _is_write(decision):
-                continue
-            undo = record.get("undo")
-            how = f"{undo['tool']} {json.dumps(undo['args'])}" if undo else "no tool undoes this"
-            print(f"  seq {record['seq']:>4}  {decision['task_id']}  {decision['member']}  "
-                  f"{decision['tool']} {json.dumps(_plain_args(decision), ensure_ascii=False)}"
-                  f"  ->  {how}")
+            try:
+                line = _write_line(record, decisions)
+            except (KeyError, TypeError, AttributeError, ValueError) as error:
+                malformed += 1
+                line = f"  seq {record.get('seq')!s:>4}  MALFORMED  {type(error).__name__} {error}"
+            if line:
+                print(line)
+    if malformed:
+        print(f"{malformed} malformed records: treat this log as tampered with")
     if records:
-        print(f"head of the chain: {records[-1]['hash']}")
-    return 0 if chain_ok else 1
+        print(f"head of the chain: {records[-1].get('hash')}")
+    return 0 if chain_ok and not malformed else 1
+
+
+def _incident_line(record: dict[str, Any], confirmations: dict[Any, Any]) -> str | None:
+    """The line cmd_audit lists for a record, or None for a record it does not list."""
+    kind = record.get("type")
+    if kind == "alert":
+        return (f"  seq {record['seq']:>4}  ALERT    {record['member']}  [{record['rule']}]  "
+                f"{record['detail']}")
+    if kind == "stop":
+        return (f"  seq {record['seq']:>4}  STOP     {record['member']}  [{record['rule']}]  "
+                f"{record['reason']}")
+    if kind == "flag":
+        return (f"  seq {record['seq']:>4}  FLAG     {record['member']}  score {record['score']}  "
+                f"{', '.join(record['sources'])}  {record['detail']}")
+    if kind == "auth" and record["event"] != "login":
+        return (f"  seq {record['seq']:>4}  AUTH     {record['member']}  {record['event']}  "
+                f"{record['detail']}")
+    if kind == "decision" and (record["outcome"] == "deny"
+                               or confirmations.get(record["id"]) is False):
+        verdict = "DENIED  " if record["outcome"] == "deny" else "DECLINED"
+        return (f"  seq {record['seq']:>4}  {verdict} {record['member']}  {record['tool']}  "
+                f"[{record['rule']}]  {record['reason']}")
+    return None
+
+
+def _write_line(record: dict[str, Any], decisions: dict[Any, dict[str, Any]]) -> str | None:
+    """The line `audit --writes` lists for an executed write, or None for any other record."""
+    decision = decisions.get(record.get("decision_id"), {})
+    if record.get("type") != "execution" or not record["ok"] or not _is_write(decision):
+        return None
+    undo = record.get("undo")
+    how = f"{undo['tool']} {json.dumps(undo['args'])}" if undo else "no tool undoes this"
+    return (f"  seq {record['seq']:>4}  {decision['task_id']}  {decision['member']}  "
+            f"{decision['tool']} {json.dumps(_plain_args(decision), ensure_ascii=False)}"
+            f"  ->  {how}")
 
 
 def _is_write(decision: dict[str, Any]) -> bool:

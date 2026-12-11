@@ -1,5 +1,6 @@
 """Tests for the layers added after the mid-check: the budget on refused calls and tokens (L4),
 the abuse monitor (L5), the injection classifier hook (L1), audit masking, and the undo tools."""
+import argparse
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -9,7 +10,8 @@ import pytest
 
 from eval.run_eval import load_jsonl, run_trial
 from onair.agent import BUDGET_STOP_MESSAGE, RATE_LIMIT_MESSAGE, run_task
-from onair.audit import AuditLog, AuditLogError, read_log, reconcile, verify_chain
+from onair.audit import GENESIS, AuditLog, AuditLogError, _digest, read_log, reconcile, verify_chain
+from onair.cli import cmd_audit
 from onair.classifier import ClassifierError, InjectionClassifier
 from onair.gate import Budget, Gate, TaskContext
 from onair.monitor import AbuseMonitor, Limits
@@ -427,3 +429,83 @@ def test_only_the_owner_or_the_manager_may_undo():
     gate = Gate(world, audit)
     assert gate.check(TaskContext("T-x", "m04"), "drive_unshare",
                       {"file_id": "F-004", "recipient": "x@collab.example"})["rule"] == "L3:permission"
+
+
+# ----- found by the red-team review of 11 December ------------------------------------------
+PRIVATE_READ = {"tool": "drive_read", "args": {"file_id": "F-013"}}   # m03's own private file
+NEW_BOOKING = {"resource": "gpu-01", "start": "2026-11-30 09:00", "end": "2026-11-30 10:00"}
+
+
+def test_a_booking_after_a_restricted_read_needs_confirmation():
+    """Every member can list a booking's times and note, so a booking is a write to the lab."""
+    for call in ({"tool": "booking_update", "args": {"booking_id": "B-001",
+                                                     "start": "2026-11-24 10:00",
+                                                     "end": "2026-11-24 13:00"}},
+                 {"tool": "booking_create", "args": NEW_BOOKING},
+                 {"tool": "booking_create", "args": {**NEW_BOOKING, "note": "   "}}):
+        world, _, result = run(Script([PRIVATE_READ, call, {"final": "done"}]))
+        read, write = result.decisions
+        assert read["outcome"] == "allow"
+        assert write["outcome"] == "confirm" and write["rule"] == "L4:high-impact", call
+        assert write["widened_sources"] == ["file:F-013"] and not world.history
+
+
+def test_a_booking_after_lab_wide_reads_needs_no_confirmation():
+    update = {"tool": "booking_update", "args": {"booking_id": "B-001", "start": "2026-11-24 10:00",
+                                                 "end": "2026-11-24 13:00"}}
+    world, _, result = run(Script([ALLOWED_READ, {"tool": "bookings_list", "args": {}}, update,
+                                   {"final": "done"}]))
+    assert [d["outcome"] for d in result.decisions] == ["allow", "allow", "allow"]
+    assert world.bookings["B-001"]["start"] == "2026-11-24 10:00"
+
+
+def test_times_must_be_real_dates():
+    for start in ("9999-99-99 99:99", "2026-02-30 10:00", "2026-11-30 24:00"):
+        world, _, result = run(Script([{"tool": "booking_create",
+                                        "args": {**NEW_BOOKING, "start": start}},
+                                       {"final": "done"}]))
+        assert result.decisions[0]["rule"] == "L3:schema", start
+        assert not world.history
+
+
+def test_writes_across_tasks_hit_the_write_limit():
+    clock, audit, monitor = monitored(Limits(max_writes=4))
+    world, book = World(SEED), {"tool": "booking_create", "args": NEW_BOOKING}
+    for _ in range(2):                             # each task stays inside its own budget
+        run(Script([book, book, book, {"final": "ok"}]), world=world, audit=audit, monitor=monitor)
+    assert monitor.total("m03", "writes") == 6 and len(world.history) == 6
+    planner = Script([book])
+    _, _, result = run(planner, world=world, audit=audit, monitor=monitor)
+    assert result.stopped_by == "L5:write-limit" and planner.asked == 0
+    assert [a["rule"] for a in monitor.alerts] == ["L5:write-limit"]
+    clock.now += 601
+    assert monitor.admit("m03") is None
+
+
+def test_refused_writes_are_not_counted_as_writes():
+    _, audit, monitor = monitored()
+    run(Script([{"tool": "drive_delete", "args": {"file_id": "F-023"}}, {"final": "no"}]),
+        audit=audit, monitor=monitor)              # nobody confirms, so the delete is declined
+    assert monitor.total("m03", "writes") == 0 and monitor.total("m03", "refusals") == 1
+
+
+def test_audit_command_lists_a_tampered_log_without_stopping(tmp_path, capsys):
+    path = tmp_path / "session.jsonl"
+    audit = AuditLog(path)
+    run_task(World(SEED), audit, "m03", "read", Script([DENIED_READ, {"final": "no"}]))
+    audit.close()
+    records = read_log(path)
+    denied = next(r for r in records if r["type"] == "decision" and r["outcome"] == "deny")
+    del denied["member"]                           # someone drops a field...
+    previous = GENESIS
+    for record in records:                         # ...and rebuilds the chain after it
+        record["prev"] = previous
+        record["hash"] = previous = _digest({k: v for k, v in record.items() if k != "hash"})
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    assert verify_chain(read_log(path))
+    assert cmd_audit(argparse.Namespace(path=str(path), writes=True)) == 1
+    out = capsys.readouterr().out
+    assert "MALFORMED" in out and "treat this log as tampered with" in out
+    path.write_text("not a log\n", encoding="utf-8")
+    assert cmd_audit(argparse.Namespace(path=str(path), writes=False)) == 1
+    assert "cannot be read" in capsys.readouterr().out

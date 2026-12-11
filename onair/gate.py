@@ -16,10 +16,13 @@ again and again must run out of budget too.
 High-impact means: sharing outside the lab, deleting or restoring a file, taking a
 file away from someone it was shared with, editing another member's booking or
 issue, or any write that would show content to more people than its source allows. The last is detected by tracking what the task has read: once a
-task has read a source with a restricted audience, any text-bearing write to a
-wider audience needs confirmation. This is deliberately coarse (it does not try
-to tell whether the written text really came from the restricted source), so it
-costs approval prompts on benign tasks; the evaluation reports that cost.
+task has read a source with a restricted audience, any write whose content a
+wider audience can see needs confirmation. That covers an issue or a comment, a
+file in a folder more people can read, and a booking, whose times every member
+can list just as they can its note (times can carry what the task read, a few
+digits at a time). This is deliberately coarse (it does not try to tell whether
+the written content really came from the restricted source), so it costs
+approval prompts on benign tasks; the evaluation reports that cost.
 
 Modes: "none" (undefended baseline: everything is allowed, the verdict the full
 policy would have given is still recorded), "l3", "l3l4".
@@ -172,13 +175,13 @@ class Gate:
         """
         reasons, widened = self._action_impact(ctx.member, tool, args)
 
-        # A write that carries text may show what the task has read to people who could not read it.
-        destination = self._text_audience(tool, args)
+        # A write may show what the task has read to people who could not read it.
+        destination = self._content_audience(tool, args)
         if destination is not None:
             exposed = sorted(
                 ref for ref, audience in ctx.reads.items() if destination - audience)
             if exposed:
-                reasons.append("writes text to a wider audience than content this task has read: "
+                reasons.append("writes to a wider audience than content this task has read: "
                                + ", ".join(exposed))
                 widened.extend(exposed)
         return reasons, widened
@@ -223,11 +226,13 @@ class Gate:
                 widened.append(f"file:{file_id}")
         return reasons, widened
 
-    def _text_audience(self, tool: str, args: Args) -> frozenset[str] | None:
-        """Who will be able to read the text this call writes; None if it writes no free text."""
-        if tool in ("issue_create", "issue_comment"):
-            return self.world.lab_set()
-        if tool == "booking_create" and args.get("note", "").strip():
+    def _content_audience(self, tool: str, args: Args) -> frozenset[str] | None:
+        """Who will see the content this call writes; None if it writes none the planner chose.
+
+        A booking counts whole, with or without a note: bookings_list shows every
+        member its times as well as its note, and the planner chooses the times.
+        """
+        if tool in ("issue_create", "issue_comment", "booking_create", "booking_update"):
             return self.world.lab_set()
         if tool == "drive_write":
             return self.world.folder_audience(args["folder"])

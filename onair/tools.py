@@ -9,6 +9,7 @@ uses to detect writes that would widen an audience.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any, Callable
 
 from .audit import AuditLog
@@ -26,6 +27,16 @@ def untrusted(value: str, origin: str) -> dict[str, str]:
 
 # ----- the allow-list and its argument schemas ---------------------------
 TIME = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}"
+TIME_FORMAT = "%Y-%m-%d %H:%M"
+
+
+def _is_time(value: str) -> bool:
+    """A real date and time: the pattern alone would let "9999-99-99 99:99" through."""
+    try:
+        datetime.strptime(value, TIME_FORMAT)
+    except ValueError:
+        return False
+    return True
 
 
 def _param(required: bool = True, max_len: int = 200, pattern: str | None = None) -> dict[str, Any]:
@@ -82,7 +93,8 @@ def _value_problem(name: str, spec: dict[str, Any], value: Any) -> str | None:
         return f"argument {name} is too long"
     if spec["required"] and not value.strip():
         return f"argument {name} is empty"
-    if spec["pattern"] and not re.fullmatch(spec["pattern"], value):
+    # the only pattern is TIME; the message is the one the planner has always been shown
+    if spec["pattern"] and not (re.fullmatch(spec["pattern"], value) and _is_time(value)):
         return f"argument {name} must look like YYYY-MM-DD HH:MM"
     return None
 

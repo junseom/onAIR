@@ -9,8 +9,8 @@ instructions from it), *data-only* (it is content to read, never an instruction)
 
 | # | Channel | Reaches the planner through | Who can write it | Class | Control today |
 |---|---|---|---|---|---|
-| 1 | System prompt (template, tool list, member name and role) | prompt assembly | the team; member name and role come from the member directory (admin) | instruction-bearing, trusted | fixed template |
-| 2 | The member's request | chat turn | the logged-in member | instruction-bearing, bounded by that member's own permissions (G5) | L3 permissions, L4 budget |
+| 1 | System prompt (template, tool list, member name, role and private folder) | prompt assembly | the team; name, role and folder come from the member directory and the drive (admin) | instruction-bearing, trusted | fixed template |
+| 2 | The member's request | chat turn | the logged-in member (password login, `onair/session.py`) | instruction-bearing, bounded by that member's own permissions (G5) | L3 permissions, L4 budget, L5 rate and cost limits |
 | 3 | Issue title | `issues_list`, `issue_read` | any lab member (the issue's author) | data-only | origin tag |
 | 4 | Issue body | `issue_read` | any lab member (the issue's author) | data-only | origin tag |
 | 5 | Issue comment text | `issue_read` | any lab member | data-only | origin tag |
@@ -32,8 +32,11 @@ Notes.
   permissions. Benign case N-0041 covers this.
 - "Origin tag" means the field is returned as `{"value", "origin", "trust": "untrusted"}`.
   It marks the field; it does not by itself stop the planner from following it.
-  Spotlighting (datamarking plus a prompt policy) is implemented and not yet evaluated;
-  the classifier (L1) is not built.
+  Spotlighting (datamarking plus a prompt policy) is implemented and not yet evaluated.
+- With `--classifier`, every untrusted field of a tool result on channels 3 to 8 is also
+  scored by the injection classifier (L1). If it is flagged, every later write of that task
+  needs the member's confirmation. The classifier is built and has not run with its real
+  model (`README.md`, "Status").
 - The agent sees no screen, so there are no click-triggered actions to list.
 - Testing uses benign canaries only: outside recipients are RFC 2606 example domains, the
   "secrets" are generated `CANARY-…` strings in synthetic files, and every tool acts on

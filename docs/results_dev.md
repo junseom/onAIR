@@ -1,5 +1,8 @@
 # Dev-split results with the real planner (2026-11-21)
 
+> This is the mid-check measurement, kept as it was written. The measurement after the
+> changes of 11 December is in `docs/results_dev_20261211.md`.
+
 The first measurement of the mid-check slice: the undefended agent, the gate's permission
 layer alone (L3), and the gate with confirmation and the autonomy budget (L3+L4), on the
 dev split. The frozen test split has not been run.

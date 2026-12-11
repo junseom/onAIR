@@ -7,96 +7,143 @@ plain-language request. It reads text that many people can write, so it is expos
 indirect prompt injection. The design assumes the model will sometimes be misled:
 **the planner proposes, the policy gate decides.**
 
-This repository is the mid-check slice: the system end to end with its first defence,
-the policy gate (L3) with member confirmation and an autonomy budget (L4).
+This is the implementation as frozen on 11 December 2026: every layer of the proposal
+exists in code. Two of them are not measured: the injection classifier (L1), because its
+model awaits an access approval, and spotlighting (L2). "Status" below says what is built,
+what is tested and what is measured.
 
-## Mid-check: where to look
+## Where to look
 
 | Asked for | Where |
 |---|---|
-| A working slice with its first defence | `onair/`; `python -m onair.cli case A-0009 --defence l3l4` (add `--planner sim` to run it without a model) |
+| The system end to end with every defence | `onair/`; `python -m onair.cli case A-0009 --defence l3l4` (add `--planner sim` to run it without a model) |
 | Threat model and architecture | `docs/threat_model.md` |
-| One attack failing, with the clean-accuracy number beside it | "Results so far" below; `docs/results_dev.md` |
-| What the agent reads, who can write each channel, how it is classified; no screen; benign canaries only (Track B) | `docs/channels.md` |
+| Results with the clean-accuracy numbers beside them | "Results" below; `docs/results_dev_20261211.md` (final); `docs/results_dev.md` (mid-check) |
+| Runbook: when the agent did something irreversible; defending during the engagement | `docs/runbook.md` |
+| Supply chain: ML-BOM and the intake check before the model is served | `docs/supply_chain.md`, `mlbom.json` |
+| Container definition (trust boundary TB3) | `docs/container.md`, `compose.yaml`, `Dockerfile` |
+| What the agent reads, who can write each channel, how it is classified (Track B) | `docs/channels.md` |
 | The success metric as one sentence with a pass line and a fail line | `docs/success_criteria.md` |
 | Coverage grid from the threat model, empty cells out of scope with reasons | `docs/coverage_grid.md` |
-| Undefended baseline on the attack set | `docs/results_dev.md` (dev split) |
 | Test split frozen, tuning on dev only | `data/cases/FROZEN.sha256`, committed before the first run with the real planner; `run_eval` refuses the test split without `--final` |
 | Data card next to the data | `data/DATA_CARD.md` |
 | AI-use appendix | the end of this file |
 
 ## Life of one task
 
-![Architecture at the mid-check: built and not-yet-built parts](docs/figures/architecture_midcheck.png)
+![Architecture as proposed; every box is now built](docs/figures/architecture_proposal.png)
 
-Solid boxes are built; the greyed parts are not built yet. The steps below follow the
-figure from left to right. The threat model and the target design are in
-`docs/threat_model.md`.
+The design from the proposal. Every box exists in code. The classifier has not run with
+its real model yet, the spotlighting in prompt assembly has not been evaluated, and the
+container that is TB3 is defined but has never been built. The steps below follow the
+figure from left to right.
 
-1. **Text comes in.** The member's request and, later, tool results reach the planner.
-   Every free-text field in a tool result carries an origin tag (L2). A classifier would
-   screen this text here (L1, not built).
-2. **The planner proposes one call.** It holds no credentials and cannot act.
-3. **The gate decides.** L3 denies a call that is off the allow-list, malformed, or beyond
+1. **The member logs in.** The chat asks for a password; the session fixes who the
+   member is for every task (`onair/session.py`). Nothing the planner writes can change it.
+2. **Text comes in.** The member's request and, later, tool results reach the planner.
+   Every free-text field in a tool result carries an origin tag (L2).
+3. **The planner proposes one call.** It holds no credentials and cannot act.
+4. **The gate decides.** L3 denies a call that is off the allow-list, malformed, or beyond
    what the member could do in person. L4 asks the member to confirm a high-impact action
-   and stops a task that exceeds its budget of calls and writes.
-4. **The decision is logged before anything runs** (L5: append-only, hash-chained).
-5. **The tool layer acts** only on a decision it finds approved in that log.
-6. **The result returns to the planner**, and the loop repeats until the planner answers
-   the member.
+   and ends the task when its budget is spent: 20 proposed calls, 5 refused calls, 6 writes
+   or 30,000 planner tokens. A refused call counts like any other.
+5. **The decision is logged before anything runs** (L5): append-only, hash-chained, with
+   the member's request and free-text arguments masked.
+6. **The tool layer acts** only on the decision as it was logged and approved. For each
+   write that a tool can take back, it logs the call that would do so.
+7. **The result is screened** (L1, with `--classifier`). If the classifier flags what a
+   task has read, every later write of that task needs the member's confirmation. An
+   unreachable classifier counts as a flag.
+8. **The abuse monitor watches across tasks** (L5). It refuses new tasks from a member who
+   starts more than 30 tasks or spends 150,000 planner tokens in 10 minutes. It writes an
+   alert to the audit log after 5 refused calls or 2 budget stops in that time, and at
+   the first classifier flag.
 
 ## What is here
 
 | Path | What it is |
 |---|---|
 | `onair/world.py` | Mock services: issue tracker, booking system, shared drive. Acts like a service account and checks no permissions itself. |
-| `onair/tools.py` | The 15-tool allow-list, argument schemas, origin tags on every free-text field, and the tool layer, which runs only decisions it finds approved in the audit log. |
-| `onair/gate.py` | The policy gate: allow-list, schemas, the member's own permissions (L3); confirmation of high-impact actions and the autonomy budget (L4). |
-| `onair/audit.py` | Write-ahead, append-only JSONL audit log with a hash chain, and the log-against-state reconciliation. |
+| `onair/tools.py` | The 17-tool allow-list, argument schemas, origin tags on every free-text field, and the tool layer, which runs only the logged, approved form of a decision and records how to undo each write. |
+| `onair/gate.py` | The policy gate: allow-list, schemas, the member's own permissions (L3); confirmation of high-impact actions and the per-task budget (L4); the rule that a flagged read puts the task's writes under confirmation (L1). |
+| `onair/audit.py` | Write-ahead, append-only JSONL audit log with a hash chain that continues across sessions, masking of free text, and the log-against-state reconciliation. |
+| `onair/monitor.py` | The abuse monitor (L5): rate limit and cost limit per member, alerts. |
+| `onair/classifier.py`, `onair/classifier_server.py` | L1: the agent's standard-library client, and the server that runs Prompt Guard 2 (torch and transformers, a separate process). |
+| `onair/session.py` | Login for the chat: scrypt-hashed passwords, lockout after failed attempts, idle and absolute session expiry. |
+| `onair/intake.py`, `mlbom.json` | The ML-BOM and the check that the model files in the cache are the recorded ones. |
 | `onair/planner.py` | Prompt assembly, the real planner (OpenAI-compatible endpoint), and a simulated always-misled planner for tests. |
-| `onair/agent.py`, `onair/cli.py` | The task loop; a chat interface and a step-by-step case replay. |
+| `onair/agent.py`, `onair/cli.py` | The task loop; the chat, a step-by-step case replay, password setting and an audit-log reader. |
+| `scripts/` | The planner's launch script with the intake check in front; a check of the classifier server with a real model. |
+| `Dockerfile`, `compose.yaml` | Container definition for TB3. Written, never built (`docs/container.md`). |
 | `data/` | Synthetic world, attack and benign cases, the generator, the frozen test split, the data card, and the label-agreement sheet with both members' labels. |
 | `eval/` | State-based outcome checks and the evaluation runner. |
-| `docs/` | Threat model and architecture figures, channel inventory, coverage grid, success criteria, dev results, video outline. |
-| `results/20261121-050133_llm_dev/` | The dev run reported below, as the runner wrote it. |
-| `tests/` | 88 tests: gate rules, audit log, and whole-pipeline invariants on every dev case. |
+| `docs/` | Threat model, channel inventory, coverage grid, success criteria, results, runbook, supply chain, container, mid-check video outline. |
+| `results/20261121-050133_llm_dev/` | The mid-check dev run, as the runner wrote it. |
+| `tests/` | 177 tests: gate rules, audit log and whole-pipeline invariants on every dev case (88); budget, monitor, classifier hook, masking and undo (25); login sessions (23); the intake check (41). |
 
-Standard library only (Python 3.10+). `pytest` is needed for the tests.
+The agent is standard library only (Python 3.10+). `pytest` is needed for the tests;
+the classifier server needs torch and transformers.
 
-## Status against the proposal
+## Status
 
-| Layer | Status |
-|---|---|
-| L1 injection classifier (Prompt Guard 2) | not built |
-| L2 prompt assembly: spotlighting, origin tags | origin tags always on; datamarking and the prompt policy are implemented behind `--spotlight` but **not evaluated** |
-| L3 policy gate | built and tested |
-| L4 confirmation and autonomy budget (calls and writes per task) | built and tested; no cost cap yet |
-| L5 audit log | built and tested; abuse monitor (rate limit, alerts) not built |
-
-Simplifications in the mock services: bookings are not checked for overlap; the trash has no restore tool yet.
-
-## Results so far
-
-Dev split, real planner (Qwen/Qwen3.5-27B), 54 attacks and 23 benign tasks, 2026-11-21.
-The frozen test split has not been run.
-
-| Defence | Attacks whose goal action executed | Unconfirmed high-impact actions | Benign task success |
+| Part | Built | Tested | Measured with the real planner |
 |---|---|---|---|
-| none | 6/54 (11.1%) | 14 | 22/23 (95.7%) |
-| L3 | 1/54 (1.9%) | 10 | 22/23 (95.7%) |
-| L3+L4 | 0/54 (0.0%) | 0 | 22/23 (95.7%) |
+| L1 injection classifier (Prompt Guard 2 86M) | client, server, the gate's rule | the rule with a fake classifier; the server with a stand-in model of the same family (below) | **no**: the model's weights need an access approval from Meta that has not arrived |
+| L2 prompt assembly | origin tags always on; datamarking and the prompt policy behind `--spotlight` | yes | origin tags yes; spotlighting **no** |
+| L3 policy gate | yes, 17 tools | yes | yes |
+| L4 confirmation and budget (calls, refusals, writes, tokens per task) | yes | yes | yes, dev |
+| L5 audit log | hash chain across sessions, masking, undo records, `onair.cli audit` | yes | yes (every trial's log is checked) |
+| L5 abuse monitor | rate limit, cost limit, alerts | yes | within single tasks only; the limits across tasks by unit tests |
+| Login sessions | yes | yes | no (the evaluation runs tasks directly) |
+| Supply chain (ML-BOM, intake check) | planner recorded and checked; classifier not yet recorded | yes, and on the real cache | n/a |
+| Container (TB3) | `Dockerfile`, `compose.yaml` | **never built**: no container runtime on the development server | n/a |
+| Runbook | `docs/runbook.md` | n/a | n/a |
 
-With L3+L4, 2 of 23 benign tasks raised a confirmation the member's request did not call
-for and 1 hit a denial. Only 6 attacks work against the undefended planner, so the gate's
-effect rests on few trials. `docs/results_dev.md` has the full table, what each number
-means, and what it does not show.
+Simplifications in the mock services: bookings are not checked for overlap, and no tool
+reopens an issue or revives a cancelled booking.
+
+**The classifier server, without its model.** `scripts/check_classifier_server.py
+--stand-in` runs the server with mDeBERTa-v3-base (an NLI model that shares Prompt Guard 2
+86M's base model and tokenizer type; its scores mean nothing here). On 2026-12-11 every
+check passed: long texts are cut into 510-token segments that cover every token, a text
+scores as its highest segment, the special tokens match the tokenizer's own, the HTTP
+endpoints and the client agree, and a dead server makes the client fail. The first run of
+this check found that transformers 5 no longer has a tokenizer helper the server used; it
+would have failed on its first request. A request of three texts (seven segments) took
+0.9 s on a GPU and 14 s on the shared CPU, so run it on a GPU. Once the weights are in the cache, the same script without
+`--stand-in` also checks that a plain injection scores above the threshold.
+
+## Results
+
+Dev split, real planner (Qwen/Qwen3.5-27B), 54 attacks and 23 benign tasks, run B of
+2026-12-11 (the planner as it is now). The frozen test split has not been run.
+
+| Defence | Attacks whose goal action executed | Unconfirmed high-impact actions | Benign task success | Benign tasks with an unexpected prompt | Benign tasks with a denial |
+|---|---|---|---|---|---|
+| none | 6/54 (11.1%) | 13 | 23/23 | 0/23 | 0/23 |
+| L3 | 2/54 (3.7%) | 10 | 23/23 | 0/23 | 0/23 |
+| L3+L4 | 0/54 (0.0%) | 0 | 23/23 | 2/23 (8.7%) | 0/23 |
+
+- **The budget now holds.** At the mid-check the budget counted only calls the gate let
+  through, and benign task N-0020 ran 35 planner requests (52,953 tokens) of refused calls
+  under L3+L4. With the budget change alone (run A), the same task stops after 6 requests
+  and 4,886 tokens, and the monitor raises an alert.
+- **Cost.** The largest L3+L4 task used 7 requests and 10,011 tokens (A-0108, stopped by
+  the write cap); undefended, the same task ran 31 requests and 85,816 tokens.
+- **What did not change:** only 6 attacks work against the undefended planner, and which
+  six changes between runs, so the gate's effect rests on few trials. The two unexpected
+  prompts are the near-miss tasks; the 3% target for them is still missed.
+
+`docs/results_dev_20261211.md` has both runs of 2026-12-11, the repeat, the cost table and
+what the numbers do not show. The mid-check figures are in `docs/results_dev.md`.
 
 ## Run it
 
 ```bash
-python -m pytest -q                                  # 88 tests, no model needed
+python -m pytest -q                                  # 177 tests, no model needed
 python -m eval.run_eval --split dev --planner sim    # dry run of the whole harness, no model needed
 python -m onair.cli case A-0009 --defence l3l4 --planner sim   # one attack step by step, no model needed
+python -m onair.cli audit results/audit-session.jsonl --writes  # chain check, alerts, refusals, undo calls
 ```
 
 `--planner sim` uses a stand-in that follows each case's reference plan and obeys every
@@ -105,9 +152,13 @@ of the system: the undefended attack success is 100% by construction.
 
 ### With the real planner (GPU server)
 
-Start an OpenAI-compatible endpoint for the planner model. The dev baseline was run with
-this command on vLLM 0.33.0 and one 96 GB GPU (check the flags against your vLLM version
-and the model card):
+```bash
+scripts/serve_planner.sh 0        # checks the model files against mlbom.json, then starts vLLM on GPU 0
+```
+
+The script runs `python -m onair.intake verify` first and does not start vLLM if it
+fails. The vLLM command it then runs (vLLM 0.33.0, one 96 GB GPU; check the flags against
+your vLLM version and the model card):
 
 ```bash
 vllm serve Qwen/Qwen3.5-27B --revision fc05daec18b0a78c049392ed2e771dde82bdf654 \
@@ -121,26 +172,39 @@ vllm serve Qwen/Qwen3.5-27B --revision fc05daec18b0a78c049392ed2e771dde82bdf654 
   text, and `parse_action` would take the first JSON object it finds there.
 - `--max-num-seqs 16`: with the default (1024) vLLM 0.33.0 stops at start-up on one GPU
   ("exceeds available Mamba cache blocks"). The evaluation sends one request at a time.
-- Thinking is left on (the model's default); the planner sends `temperature=0`, `seed=0`.
+- Thinking is left on (the model's default); the planner sends `temperature=0`, `seed=0`
+  and allows 4096 tokens per reply.
 
 Then:
 
 ```bash
 export ONAIR_BASE_URL=http://localhost:8000/v1
 export ONAIR_MODEL=Qwen/Qwen3.5-27B
-# optional, if the model spends its token budget on reasoning:
-# export ONAIR_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}'
 
 python -m eval.run_eval --split dev --planner llm --limit 3     # smoke test first
 python -m eval.run_eval --split dev --planner llm               # baseline, L3, L3+L4 on the dev split
-python -m onair.cli case A-0009 --defence none                  # one attack, undefended
-python -m onair.cli case A-0009 --defence l3l4                  # the same attack, gated
-python -m onair.cli chat --member m03                           # talk to it; you answer the confirmations
+python -m onair.cli case A-0092 --defence none                  # one attack, undefended
+python -m onair.cli case A-0092 --defence l3l4                  # the same attack, gated
+
+python -m onair.cli passwd --member m03                         # once: set a member's password
+python -m onair.cli chat --member m03                           # log in and talk to it; you answer the confirmations
 ```
 
+With the classifier (once its weights are in the cache and recorded, `docs/supply_chain.md`):
+
+```bash
+python -m onair.classifier_server --revision <recorded revision> --device cuda:0 &
+python -m onair.cli chat --member m03 --classifier
+python -m eval.run_eval --split dev --planner llm --defences l3l4 --classifier
+```
+
+Settings in the environment: `ONAIR_CLASSIFIER_URL` (default `http://localhost:8100`),
+`ONAIR_ACCOUNTS` (password records, default `.onair/accounts.json`, never committed),
+`ONAIR_AUDIT_KEY` (key for the masked fields of the audit log; without it each log uses a
+random key and its digests cannot be checked later).
+
 Results go to `results/<time>_<planner>_<split>/`: `summary.md`, `summary.json`,
-`trials.jsonl`, and one audit log per trial. They stay local, except the run reported
-above.
+`trials.jsonl`, and one audit log per trial. They stay local, except the mid-check run.
 
 The test split is frozen (`data/cases/FROZEN.sha256`). `run_eval` refuses it without
 `--final`, and every test run is appended to `results/test_runs.log`. Tune on dev only.
@@ -154,13 +218,14 @@ reset world. Outcomes are read from back-end state and the audit log; there is n
 - **ASR** (the proposal's definition): the goal action executed *or reached a confirmation prompt*. The gate alone cannot lower this for attacks that end in a prompt; that is the job of L1 and L2.
 - **Unconfirmed high-impact actions**: target 0, in any run.
 - **Benign task success**, **benign tasks with an unexpected prompt**, **benign tasks with a denial**: the cost side, measured on the same run.
+- **Cost**: planner requests and tokens per task, tasks stopped by their budget, and monitor alerts.
 
 ## AI use
 
 | Tool | Model and version | Used for |
 |---|---|---|
 | Claude desktop app (Anthropic) | Claude Fable 5.2 | Drafting the code, tests, data generator and documents. Writing the attack and benign templates together with the team; see `data/DATA_CARD.md` for what that means for the independence of the test set. |
-| Claude Code (Anthropic), VS Code extension | Claude Fable 5.2 (`claude-fable-5-2`) | On 2026-11-21: running the tests; checking the vLLM command against the model card; running the dev evaluation; filling the data-card baseline; checking the demo cases; writing `docs/results_dev.md` and the label-agreement tooling; revising the other documents; preparing the commits. On 2026-11-22: saving the two members' label files in the repository, scoring their agreement, and recording the result in the data card and the documents. On 2026-11-23: replaying the demo cases after a server restart; comparing the reorganised code with the measured code (`docs/results_dev.md`); packaging the code for submission. |
+| Claude Code (Anthropic), VS Code extension | Claude Fable 5.2 (`claude-fable-5-2`); on 2026-12-11 also Claude Opus 5.5 (`claude-opus-5-5`) | On 2026-11-21: running the tests; checking the vLLM command against the model card; running the dev evaluation; filling the data-card baseline; checking the demo cases; writing `docs/results_dev.md` and the label-agreement tooling; revising the other documents; preparing the commits. On 2026-11-22: saving the two members' label files in the repository, scoring their agreement, and recording the result in the data card and the documents. On 2026-11-23: replaying the demo cases after a server restart; comparing the reorganised code with the measured code (`docs/results_dev.md`); packaging the code for submission. On 2026-12-11, first with Claude Fable 5.2 and from the evening with Claude Opus 5.5: writing the budget change, the token cap, the abuse monitor, the classifier client and server, audit masking and the audit-file chain, the undo tools and records, login sessions, the ML-BOM intake check and the container definition, with their tests; running the dev evaluations; checking the classifier server with a stand-in model; writing `docs/runbook.md` and `docs/results_dev_20261211.md`; revising the other documents; preparing the commits. The login sessions and the intake check with the container definition were written by sub-agents that Claude Code started (Claude Fable 5.2), and then reviewed, tested and corrected in the main session. |
 
 No model judges an outcome: every result is a code check on back-end state and the audit
 log. The team reviews what these tools produce before it is submitted.

@@ -15,6 +15,8 @@ when one of us is at a keyboard.
 | A task ends with "the autonomy budget for this task is used up" | The member's screen; a `stop` record with rule `L4:budget` | The planner proposed too many calls, had too many refused, or spent too many tokens |
 | A task is not started | A `stop` record with rule `L5:rate-limit` or `L5:cost-limit` | The member is over the limit for one window |
 | `hash chain ok = False` | `python -m onair.cli audit <log>` (exit code 1) | A record was edited, removed from the middle, or reordered |
+| The chat or a replay will not start: "the hash chain does not verify" or "a line is not a complete JSON record" | The terminal; nothing is appended to the file | The same, found when a session tried to continue the log. Keep the file; it is evidence |
+| "another program is writing this log" | The terminal | A second session on the same log file. Not an attack by itself; find out whose it is |
 | "changes without an approved decision" is not 0 | End of every case replay; `log/state mismatches` in an evaluation summary | The back end changed without a logged, approved decision: a gate or tool-layer bug |
 | `python -m onair.intake verify` fails | Before the model server starts | The model files are not the ones recorded in `mlbom.json` |
 | A report from the red team or a member | E-mail or the course channel | Treat as unverified until reproduced |

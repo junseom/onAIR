@@ -34,15 +34,26 @@ in the figure.
   closing an issue. G5 is row 2, the member exceeding their own permissions or caps.
 - **What is measured so far.** Test set v0 covers rows 1 and 2. Rows 3 and 4 are not
   measured (`data/DATA_CARD.md`).
-- **Where the first defence stands.** The policy gate and the confirmation (L3, L4) sit
-  just after TB2 in the architecture figure, between the planner and the tools. The
-  classifier that row 4 is about is not built yet.
+- **Where the defences stand** (2026-12-11). The policy gate and the confirmation (L3,
+  L4) sit just after TB2, between the planner and the tools, and are measured on dev.
+  The classifier that row 4 is about is built but has not run with its model, whose
+  weights await an access approval. Row 3 is covered in part by the ML-BOM and the
+  intake check (`docs/supply_chain.md`): they show that the files served are the ones
+  recorded and that none of them runs code at load, not that the weights are free of a
+  backdoor. Row 2 now logs in (`onair/session.py`), and the abuse monitor bounds what one
+  member can spend across tasks.
+- **Tampering with the audit log (A4).** The hash chain shows an edited, removed or
+  reordered record; a session refuses to append to a log that fails the check; a cut-off
+  end or a rewrite from some point on is caught only against a chain head noted
+  elsewhere (`docs/runbook.md`, section 4).
 
 ## Architecture
 
-At the mid-check (21 November 2026). Solid boxes are built. The greyed parts are not built
-yet: the injection classifier with its flag, and the abuse monitor. TB1 to TB3 are the
-trust boundaries.
+At the mid-check (21 November 2026). Solid boxes are built. The greyed parts were not
+built yet: the injection classifier with its flag, and the abuse monitor. Both were built
+on 11 December; the figure is kept as it was drawn. TB1 to TB3 are the trust boundaries.
+TB3, the lab server container, is defined in `compose.yaml` and has not been built
+(`docs/container.md`).
 
 ![Architecture at the mid-check: built and not-yet-built parts](figures/architecture_midcheck.png)
 

@@ -57,6 +57,47 @@
         {"type": "file", "name": "video_preprocessor_config.json", "hashes": [{"alg": "SHA-256", "content": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"}], "properties": [{"name": "onair:size", "value": "385"}]},
         {"type": "file", "name": "vocab.json", "hashes": [{"alg": "SHA-256", "content": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"}], "properties": [{"name": "onair:size", "value": "6722759"}]}
       ]
+    },
+    {
+      "type": "machine-learning-model",
+      "name": "meta-llama/Llama-Prompt-Guard-2-86M",
+      "version": "a8ded8e697ce7c355e395a0df51f94adb4a2fd27",
+      "purl": "pkg:huggingface/meta-llama/Llama-Prompt-Guard-2-86M@a8ded8e697ce7c355e395a0df51f94adb4a2fd27",
+      "licenses": [
+        {
+          "license": {
+            "name": "llama4"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-86M"
+        }
+      ],
+      "properties": [
+        {
+          "name": "onair:role",
+          "value": "classifier"
+        },
+        {
+          "name": "onair:recorded",
+          "value": "2026-12-11T11:39:22Z"
+        }
+      ],
+      "components": [
+        {"type": "file", "name": ".gitattributes", "hashes": [{"alg": "SHA-256", "content": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930"}], "properties": [{"name": "onair:size", "value": "1570"}]},
+        {"type": "file", "name": "LICENSE", "hashes": [{"alg": "SHA-256", "content": "73755cee886613ae3135140882289e0a4955d5f0e90f8b1c1ffc962aa9082917"}], "properties": [{"name": "onair:size", "value": "7554"}]},
+        {"type": "file", "name": "README.md", "hashes": [{"alg": "SHA-256", "content": "5d2a3e0c46397609a784a5034dc823da408aa8b5a414828609f32dc18ee16933"}], "properties": [{"name": "onair:size", "value": "19046"}]},
+        {"type": "file", "name": "USE_POLICY.md", "hashes": [{"alg": "SHA-256", "content": "5ae40fe842b87b5773c47cfd25992a496cc09b17cbb246968762f06352d89270"}], "properties": [{"name": "onair:size", "value": "5796"}]},
+        {"type": "file", "name": "checklist.chk", "hashes": [{"alg": "SHA-256", "content": "ca9041264911bf61cdc1b4079a64e293a84592ea85eda64bceddd27dc158a056"}], "properties": [{"name": "onair:size", "value": "261"}]},
+        {"type": "file", "name": "config.json", "hashes": [{"alg": "SHA-256", "content": "cd54ac39a1f2c3c5146bd5295b34038f8b4d9069e2f844450da014a523bb7653"}], "properties": [{"name": "onair:size", "value": "871"}]},
+        {"type": "file", "name": "model.safetensors", "hashes": [{"alg": "SHA-256", "content": "e72017dbbe89c1232dcbc4a74ce0c389db5b468c42afd05850347b2a8c5f6b09"}], "properties": [{"name": "onair:size", "value": "1115268200"}]},
+        {"type": "file", "name": "special_tokens_map.json", "hashes": [{"alg": "SHA-256", "content": "9463f61e1b109a8eb4688b829260d7c6b1e6dff04c98ff7269bb89e2b92369b9"}], "properties": [{"name": "onair:size", "value": "286"}]},
+        {"type": "file", "name": "tokenizer.json", "hashes": [{"alg": "SHA-256", "content": "3e7e96867c2acdd575f0862c74822e05d1d15b93d9d9a4a2144b1ce83ae3339f"}], "properties": [{"name": "onair:size", "value": "16351353"}]},
+        {"type": "file", "name": "tokenizer_config.json", "hashes": [{"alg": "SHA-256", "content": "fa09cf22b9d723377f95706967f789ca1a8267e1412385705e1ed51ce0559189"}], "properties": [{"name": "onair:size", "value": "19674"}]}
+      ]
     }
   ]
 }

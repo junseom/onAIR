@@ -57,7 +57,8 @@ WEIGHTS_SUFFIX = ".safetensors"
 MAX_HEADER_BYTES = 100_000_000              # the safetensors format caps its JSON header at 100 MB
 # Text that a loader parses and never runs as Python or native code. A chat template is
 # rendered in a sandbox; the check pins its bytes and does not review it.
-TEXT_SUFFIXES = frozenset({".json", ".txt", ".md", ".jinja"})
+# .chk: Meta's checklist.chk, a list of MD5 sums of the other files (looked at on 2026-12-11).
+TEXT_SUFFIXES = frozenset({".json", ".txt", ".md", ".jinja", ".chk"})
 TEXT_NAMES = frozenset({".gitattributes", "LICENSE", "NOTICE"})  # the same, for names without a suffix
 # Named in the failure message because loading them can run code: pickle and the formats
 # that wrap it, Python source and bytecode, native libraries, shell scripts.

@@ -5,6 +5,13 @@ layer executes only decisions it finds approved here (see ToolExecutor). Each
 record carries the hash of the previous one, so a removed or edited record shows
 up in verify_chain(). No tool holds a path to this file.
 
+One file is one chain. A program that opens a log file that already holds records
+continues that file's chain, however many sessions wrote to it before; it refuses
+(AuditLogError) to append to a file whose chain does not verify, because records
+added after a break could not be told apart from the tampering. While a program writes
+a file it holds an exclusive lock on it (where the platform has fcntl), so a second
+program cannot interleave records with a chain of its own.
+
 The log is kept for a long time and read by more people than the content it
 describes, so by default it does not hold that content. The member's request and
 every argument that is not a short identifier are replaced by their length and a
@@ -29,6 +36,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+try:
+    import fcntl
+except ImportError:  # not on Windows: files are then not locked
+    fcntl = None
+
 GENESIS = "0" * 64  # the "previous hash" of the first record
 
 Record = dict[str, Any]
@@ -47,8 +59,27 @@ def _digest(record: Record) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+class AuditLogError(Exception):
+    """An existing log file that this program will not append to."""
+
+
+def _earlier_records(path: Path) -> list[Record]:
+    """The records already in a log file, checked. Raises AuditLogError if they do not verify."""
+    try:
+        records = read_log(path)
+    except ValueError as error:
+        raise AuditLogError(f"{path}: a line is not a complete JSON record ({error})") from error
+    if not verify_chain(records):
+        raise AuditLogError(f"{path}: the hash chain does not verify; a record was edited, "
+                            "removed or reordered")
+    return records
+
+
 class AuditLog:
-    """The log in memory and, if a path is given, appended to a JSONL file as it grows."""
+    """The log in memory and, if a path is given, appended to a JSONL file as it grows.
+
+    `records` holds the whole file: what earlier sessions wrote, then this session's records.
+    """
 
     def __init__(self, path: str | Path | None = None, mask: bool = True,
                  mask_key: bytes | None = None):
@@ -61,11 +92,23 @@ class AuditLog:
         self._decisions: dict[str, Record] = {}
         self._confirmations: dict[str, bool] = {}
         self._executed: set[str] = set()
+        self._file = None
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self._file = open(self.path, "a", encoding="utf-8")
-        else:
-            self._file = None
+            log_file = open(self.path, "a", encoding="utf-8")
+            try:
+                if fcntl:  # taken before the file is read, so nobody appends in between
+                    fcntl.flock(log_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if self.path.stat().st_size:
+                    self.records = _earlier_records(self.path)
+                    self._previous_hash = self.records[-1]["hash"]
+            except BlockingIOError:
+                log_file.close()
+                raise AuditLogError(f"{self.path}: another program is writing this log") from None
+            except BaseException:
+                log_file.close()
+                raise
+            self._file = log_file
 
     def _append(self, fields: Record) -> Record:
         """Chain a new record to the previous one and write it out at once."""

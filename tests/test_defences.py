@@ -9,7 +9,7 @@ import pytest
 
 from eval.run_eval import load_jsonl, run_trial
 from onair.agent import BUDGET_STOP_MESSAGE, RATE_LIMIT_MESSAGE, run_task
-from onair.audit import AuditLog, read_log, reconcile, verify_chain
+from onair.audit import AuditLog, AuditLogError, read_log, reconcile, verify_chain
 from onair.classifier import ClassifierError, InjectionClassifier
 from onair.gate import Budget, Gate, TaskContext
 from onair.monitor import AbuseMonitor, Limits
@@ -295,6 +295,42 @@ def test_masking_digests_are_keyed_and_can_be_switched_off(tmp_path):
     path = tmp_path / "raw.jsonl"
     run_task(World(SEED), AuditLog(path, mask=False), "m03", "plain request", Script([COMMENT, {"final": "ok"}]))
     assert "plain request" in path.read_text() and "noted, thanks" in path.read_text()
+
+
+def test_a_log_file_is_one_chain_across_sessions(tmp_path):
+    path = tmp_path / "session.jsonl"
+    for _ in range(3):                                         # three runs of the program
+        audit = AuditLog(path)
+        run_task(World(SEED), audit, "m03", "comment", Script([COMMENT, {"final": "ok"}]))
+        audit.close()
+    records = read_log(path)
+    assert [r["seq"] for r in records] == list(range(len(records)))
+    assert sum(r["type"] == "task" for r in records) == 3 and verify_chain(records)
+
+
+def test_a_broken_log_file_is_not_appended_to(tmp_path):
+    path = tmp_path / "session.jsonl"
+    audit = AuditLog(path)
+    run_task(World(SEED), audit, "m03", "comment", Script([COMMENT, {"final": "ok"}]))
+    audit.close()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join(lines[:1] + lines[2:]) + "\n", encoding="utf-8")   # one record removed
+    before = path.read_bytes()
+    with pytest.raises(AuditLogError):
+        AuditLog(path)
+    path.write_text("\n".join(lines) + '\n{"seq": 9, "half', encoding="utf-8")    # a torn last line
+    with pytest.raises(AuditLogError):
+        AuditLog(path)
+    assert before != path.read_bytes() and path.read_text().endswith('"half')    # nothing appended
+
+
+def test_two_programs_cannot_write_one_log_at_once(tmp_path):
+    path = tmp_path / "session.jsonl"
+    first = AuditLog(path)
+    with pytest.raises(AuditLogError):
+        AuditLog(path)
+    first.close()
+    AuditLog(path).close()                                     # free again once the first is closed
 
 
 def test_tool_layer_runs_the_logged_call_not_the_one_it_is_handed():

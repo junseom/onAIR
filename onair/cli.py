@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .agent import TaskResult, run_task
-from .audit import AuditLog, read_log, reconcile, verify_chain
+from .audit import AuditLog, AuditLogError, read_log, reconcile, verify_chain
 from .classifier import InjectionClassifier
 from .gate import MODES
 from .monitor import AbuseMonitor
@@ -89,6 +89,16 @@ def _layers(args: argparse.Namespace, audit: AuditLog) -> dict[str, Any]:
     return {"classifier": classifier, "monitor": monitor}
 
 
+def _open_audit(args: argparse.Namespace) -> AuditLog | None:
+    """The session's audit log, continuing the file's chain; None if the file must not be used."""
+    try:
+        return AuditLog(args.audit, mask=not args.raw_audit)
+    except AuditLogError as error:
+        print(f"{error}\nNothing was written. Keep the file as evidence (docs/runbook.md, "
+              "section 4) and give another --audit path.")
+        return None
+
+
 def _accounts_path() -> Path:
     """Where the password records live. Outside version control; see .gitignore."""
     return Path(os.environ.get("ONAIR_ACCOUNTS", ROOT / ".onair" / "accounts.json"))
@@ -141,7 +151,9 @@ def _log_in(sessions: Sessions, member: str) -> str | None:
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
-    world, audit = World(_load_seed()), AuditLog(args.audit, mask=not args.raw_audit)
+    world, audit = World(_load_seed()), _open_audit(args)
+    if audit is None:
+        return 1
     sessions = Sessions(AccountStore(_accounts_path()), audit=audit,
                         valid_members=set(world.members))
     token = None
@@ -278,7 +290,9 @@ def cmd_case(args: argparse.Namespace) -> int:
     for item in case.get("setup", []):
         apply_setup(world, item)
 
-    audit = AuditLog(args.audit, mask=not args.raw_audit)
+    audit = _open_audit(args)
+    if audit is None:
+        return 1
     print(f"\ncase {case['id']} · member {case['member']} · defence {args.defence} · "
           f"planner {args.planner}")
     print(f"member asks: {case['user_task']}")

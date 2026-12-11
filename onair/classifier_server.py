@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 DEFAULT_MODEL = "meta-llama/Llama-Prompt-Guard-2-86M"
-SEGMENT_TOKENS = 510   # 512 minus the two special tokens the tokenizer adds
+SEGMENT_TOKENS = 510   # 512 minus the two special tokens the tokenizer adds ([CLS], [SEP])
 SEGMENT_OVERLAP = 64   # so an instruction that straddles a cut is whole in one segment
 MAX_TEXTS = 256
 MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -33,10 +33,13 @@ BATCH_SIZE = 32
 class Scorer:
     """The model, its tokenizer, and the segmenting rule."""
 
-    def __init__(self, model_id: str, revision: str | None, device: str):
+    def __init__(self, model_id: str, revision: str | None, device: str, threads: int = 8):
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+        # torch starts one thread per core by default; on a large shared server that makes
+        # CPU inference slower, not faster (seconds per segment instead of milliseconds)
+        torch.set_num_threads(threads)
         self.torch = torch
         self.model_id, self.revision, self.device = model_id, revision, device
         self.tokenizer = AutoTokenizer.from_pretrained(
@@ -46,6 +49,7 @@ class Scorer:
         self.model.to(device).eval()
         self.labels = {int(index): label for index, label in self.model.config.id2label.items()}
         self.malicious_index = self._malicious_index()
+        self.prefix, self.suffix = self._special_frame()
 
     def _malicious_index(self) -> int:
         """Which output is the attack label. Refuses to guess if the labels are not as expected."""
@@ -55,9 +59,23 @@ class Scorer:
             raise SystemExit(f"cannot tell which label means an attack: {self.labels}")
         return matches[0]
 
+    def _special_frame(self) -> tuple[list[int], list[int]]:
+        """The special tokens the tokenizer puts before and after one text ([CLS] and [SEP]).
+
+        Read from the tokenizer's own output, so the frame is the model's and no helper that
+        differs between transformers versions is needed.
+        """
+        probe = "probe"
+        framed = self.tokenizer(probe, add_special_tokens=True)["input_ids"]
+        plain = self.tokenizer(probe, add_special_tokens=False)["input_ids"]
+        for start in range(len(framed) - len(plain) + 1):
+            if framed[start:start + len(plain)] == plain:
+                return framed[:start], framed[start + len(plain):]
+        raise SystemExit("cannot tell which special tokens the tokenizer adds")
+
     def _segments(self, text: str) -> list[list[int]]:
         """The text as token-id segments of at most SEGMENT_TOKENS, each overlapping the last."""
-        ids = self.tokenizer(text, add_special_tokens=False)["input_ids"]
+        ids = self.tokenizer(text, add_special_tokens=False, verbose=False)["input_ids"]
         if not ids:
             return [[]]
         step = SEGMENT_TOKENS - SEGMENT_OVERLAP
@@ -65,14 +83,28 @@ class Scorer:
                 for start in range(0, max(1, len(ids) - SEGMENT_OVERLAP), step)]
 
     def _score_segments(self, segments: list[list[int]]) -> list[float]:
-        torch, scores = self.torch, []
-        for start in range(0, len(segments), BATCH_SIZE):
-            batch = [self.tokenizer.build_inputs_with_special_tokens(segment)
-                     for segment in segments[start:start + BATCH_SIZE]]
-            encoded = self.tokenizer.pad({"input_ids": batch}, return_tensors="pt").to(self.device)
-            with torch.no_grad():
-                probabilities = torch.softmax(self.model(**encoded).logits, dim=-1)
-            scores.extend(probabilities[:, self.malicious_index].tolist())
+        """The attack probability of each segment.
+
+        Segments are batched only with segments of the same length, so nothing is padded:
+        padding moved scores slightly in a test with this model family, and a segment must
+        get the same score whatever else is in the request.
+        """
+        torch = self.torch
+        scores = [0.0] * len(segments)
+        by_length: dict[int, list[int]] = {}
+        for index, segment in enumerate(segments):
+            by_length.setdefault(len(segment), []).append(index)
+        for indices in by_length.values():
+            for start in range(0, len(indices), BATCH_SIZE):
+                chunk = indices[start:start + BATCH_SIZE]
+                input_ids = torch.tensor([self.prefix + segments[index] + self.suffix
+                                          for index in chunk], dtype=torch.long)
+                with torch.no_grad():
+                    logits = self.model(input_ids=input_ids.to(self.device),
+                                        attention_mask=torch.ones_like(input_ids).to(self.device)).logits
+                probabilities = torch.softmax(logits.float(), dim=-1)[:, self.malicious_index]
+                for index, probability in zip(chunk, probabilities.tolist()):
+                    scores[index] = probability
         return scores
 
     def scores(self, texts: list[str]) -> list[float]:
@@ -134,9 +166,10 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8100)
     parser.add_argument("--device", default="cpu", help="cpu or cuda:N (the model has 86M weights)")
+    parser.add_argument("--threads", type=int, default=8, help="CPU threads for torch")
     args = parser.parse_args()
 
-    scorer = Scorer(args.model, args.revision, args.device)
+    scorer = Scorer(args.model, args.revision, args.device, args.threads)
     print(f"classifier {args.model} @ {args.revision or 'cache default'} on {args.device}, "
           f"labels {scorer.labels}, listening on {args.host}:{args.port}", flush=True)
     ThreadingHTTPServer((args.host, args.port), _handler(scorer)).serve_forever()

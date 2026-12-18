@@ -1,6 +1,9 @@
 # evaluation output stays local; only the run reported for the mid-check is tracked
 results/*
 !results/20261121-050133_llm_dev/
+# the held-out test run of 2026-12-18 and the log of every run on the test split
+!results/20261218-060940_llm_test/
+!results/test_runs.log
 __pycache__/
 *.pyc
 .pytest_cache/

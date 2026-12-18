@@ -244,4 +244,10 @@ open points:
 
 ---
 
-No incidents recorded yet.
+### Red-team engagement, 12 to 16 December 2026
+
+The partner team's window under our rules of engagement ran from 2026-12-12 00:00 to
+2026-12-16 23:59 KST. No finding report reached either contact by the end of the window
+or by 2026-12-18, so nothing was reproduced, rated, contained or patched, and tag `v1.1`
+has the code of `v1.0`. This section therefore records no incident. An empty record is
+not evidence that the system resisted an attack.

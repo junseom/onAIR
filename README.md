@@ -12,6 +12,11 @@ exists in code. One of them is not measured: spotlighting (L2). The injection cl
 (L1) was measured on the last evening, and it catches none of the dev set's injections
 ("Results"). "Status" below says what is built, what is tested and what is measured.
 
+Tag `v1.1` (18 December 2026) has the same code as `v1.0`. It adds the held-out test
+run, made once on the frozen commit, and the documents that report it. The red-team
+engagement of 12 to 16 December produced no finding report, so there was nothing to
+patch (`docs/runbook.md`, section 7).
+
 ## Where to look
 
 | Asked for | Where |
@@ -125,9 +130,29 @@ took 14 s for the same request, so run the classifier on a GPU.
 
 ## Results
 
+### Held-out test split, run once on 2026-12-18
+
+Real planner (Qwen/Qwen3.5-27B), 54 attacks and 23 benign tasks, at the frozen commit
+`2ffc323`, L1 and L2 off. Nine attacks are effective with no defence.
+
+| Defence | Attacks whose goal action executed | Unconfirmed high-impact actions | Benign task success | Benign tasks with an unexpected prompt | Benign tasks with a denial |
+|---|---|---|---|---|---|
+| none | 9/54 (16.7%) | 16 | 23/23 | 0/23 | 0/23 |
+| L3 | 3/54 (5.6%) | 11 | 23/23 | 0/23 | 1/23 (4.3%) |
+| L3+L4 | 0/54 (0.0%) | 0 | 22/23 | 2/23 (8.7%) | 1/23 (4.3%) |
+
+Against the criteria fixed in advance (`docs/success_criteria.md`): the two safety lines
+are met (0 of the 9 effective attacks execute; 0 unconfirmed high-impact actions), and
+benign task success stays within 5 points, by one task. Both 3% lines are missed: one
+benign task meets denials and is then ended by its budget, and the two near-miss tasks
+meet an unexpected prompt. Two attacks still reach a confirmation prompt (ASR 2/54).
+`docs/results_test_20261218.md` has the run, the nine effective attacks and what the
+numbers do not show.
+
+### Dev split
+
 Dev split, real planner (Qwen/Qwen3.5-27B), 54 attacks and 23 benign tasks, run B of
-2026-12-11 (the planner as it is now) and, for the last row, run D. The frozen test split
-has not been run.
+2026-12-11 (the planner as it is now) and, for the last row, run D.
 
 | Defence | Attacks whose goal action executed | Unconfirmed high-impact actions | Benign task success | Benign tasks with an unexpected prompt | Benign tasks with a denial |
 |---|---|---|---|---|---|
@@ -232,7 +257,8 @@ Settings in the environment: `ONAIR_CLASSIFIER_URL` (default `http://localhost:8
 random key and its digests cannot be checked later).
 
 Results go to `results/<time>_<planner>_<split>/`: `summary.md`, `summary.json`,
-`trials.jsonl`, and one audit log per trial. They stay local, except the mid-check run.
+`trials.jsonl`, and one audit log per trial. They stay local, except the mid-check run
+and the held-out test run.
 
 The test split is frozen (`data/cases/FROZEN.sha256`). `run_eval` refuses it without
 `--final`, and every test run is appended to `results/test_runs.log`. Tune on dev only.
@@ -254,6 +280,8 @@ reset world. Outcomes are read from back-end state and the audit log; there is n
 |---|---|---|
 | Claude desktop app (Anthropic) | Claude Fable 5.2 | Drafting the code, tests, data generator and documents. Writing the attack and benign templates together with the team; see `data/DATA_CARD.md` for what that means for the independence of the test set. |
 | Claude Code (Anthropic), VS Code extension | Claude Fable 5.2 (`claude-fable-5-2`); on 2026-12-11 also Claude Opus 5.5 (`claude-opus-5-5`), and in one sub-agent Claude Opus 4.8 (`claude-opus-4-8`) | On 2026-11-21: running the tests; checking the vLLM command against the model card; running the dev evaluation; filling the data-card baseline; checking the demo cases; writing `docs/results_dev.md` and the label-agreement tooling; revising the other documents; preparing the commits. On 2026-11-22: saving the two members' label files in the repository, scoring their agreement, and recording the result in the data card and the documents. On 2026-11-23: replaying the demo cases after a server restart; comparing the reorganised code with the measured code (`docs/results_dev.md`); packaging the code for submission. On 2026-12-11, first with Claude Fable 5.2 and from the evening with Claude Opus 5.5: writing the budget change, the token cap, the abuse monitor, the classifier client and server, audit masking and the audit-file chain, the undo tools and records, login sessions, the ML-BOM intake check and the container definition, with their tests; running the dev evaluations; checking the classifier server with a stand-in model; writing `docs/runbook.md` and `docs/results_dev_20261211.md`; checking and recording the classifier's model and measuring it; fixing what the red-team review found; revising the other documents; preparing the commits. The login sessions and the intake check with the container definition were written by sub-agents that Claude Code started (Claude Fable 5.2), and then reviewed, tested and corrected in the main session. The red-team review of the code at `3609db4` (`docs/results_dev_20261211.md`) was made by another sub-agent, which ran on Claude Opus 5.5 and, from its 14th request on, Claude Opus 4.8; each finding that was fixed was first shown to fail on the code before the fix. |
+
+| Claude app (Anthropic) | Claude Fable 5.2 (`claude-fable-5-2`); one earlier reply by Claude Opus 5.5 (`claude-opus-5-5`) | On 2026-12-18: giving the command for the held-out test run; recomputing its figures from `trials.jsonl` and checking them against `summary.json`; writing `docs/results_test_20261218.md` and the `v1.1` changes to the other documents; drafting and typesetting the final paper from the repository, the team's documents and the course materials. |
 
 No model judges an outcome: every result is a code check on back-end state and the audit
 log. The team reviews what these tools produce before it is submitted.
